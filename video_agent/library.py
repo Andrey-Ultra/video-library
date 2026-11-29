@@ -22,6 +22,12 @@ def card(item):
     result = {key: item[key] for key in ("id", "video_id", "kind", "start_s", "end_s", "text")}
     if "path" in item:
         result["path"] = item["path"]
+    if item["kind"] == "speech":
+        payload = item.get("payload", {})
+        result["audio_track"] = payload.get("audio_track", 0)
+        result["audio_track_title"] = payload.get("audio_track_title", "")
+        if "audio_stream_index" in payload:
+            result["audio_stream_index"] = payload["audio_stream_index"]
     return result
 
 
@@ -152,6 +158,10 @@ def search(
         for previous in hits:
             if previous["video_id"] != candidate["video_id"] or previous["kind"] != candidate["kind"]:
                 continue
+            if candidate["kind"] == "speech" and previous.get("audio_track", 0) != candidate.get(
+                "payload", {}
+            ).get("audio_track", 0):
+                continue  # Simultaneous independent voices are not duplicate evidence.
             intersection = min(previous["end_s"], candidate["end_s"]) - max(
                 previous["start_s"], candidate["start_s"]
             )

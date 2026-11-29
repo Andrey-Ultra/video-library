@@ -24,11 +24,13 @@ def stage_signatures(config: Config):
         backend_version("mlx-vlm" if config.visual.backend == "mlx" else "httpx"),
     )
     speech_config = asdict(config.speech)
-    # Keep checkpoints for existing pinned models and legacy English Whisper jobs.
+    # Legacy English Whisper settings still mean English. The implementation
+    # version covers track extraction and timeline fixes; Store's dependency
+    # graph invalidates only speech and its search embeddings.
     if config.speech.backend != "faster-whisper" or config.speech.language == "en":
         speech_config.pop("language")
     speech = signature(
-        "speech-v1",
+        "speech-v3-audio-timeline",
         speech_config,
         backend_version("parakeet-mlx" if config.speech.backend == "parakeet" else "faster-whisper"),
     )

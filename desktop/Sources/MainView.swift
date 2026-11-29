@@ -110,6 +110,9 @@ struct MainView: View {
               Button("Delete index…", systemImage: "arrow.counterclockwise", role: .destructive) {
                 model.confirmDeleteIndex(lib)
               }.disabled(model.queuedTask(lib.id)?.running == true)
+              Button("Remove from list", systemImage: "minus.circle") {
+                model.removeLibraryFromList(lib)
+              }.disabled(model.queuedTask(lib.id)?.running == true)
               Button("Delete library and index…", systemImage: "trash", role: .destructive) {
                 model.confirmDeleteLibrary(lib)
               }.disabled(model.queuedTask(lib.id)?.running == true)

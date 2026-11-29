@@ -8,6 +8,7 @@ import time
 from collections import deque
 from statistics import median
 
+from .media import audio_tracks
 from .signatures import stage_signatures
 from .store import STAGES
 
@@ -81,7 +82,7 @@ def units(video, name, config, item_count=0, vector_count=0):
         )
         done = checkpoint
     elif name == "speech":
-        total = math.ceil(duration / config.speech.chunk_s) if video["metadata"].get("has_audio") else 0
+        total = math.ceil(duration / config.speech.chunk_s) * len(audio_tracks(video["metadata"]))
         done = checkpoint
     elif name == "ocr":
         total, done = (

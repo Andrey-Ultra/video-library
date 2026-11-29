@@ -265,10 +265,14 @@ import SwiftUI
       if !result.warnings.isEmpty { self.error = result.warnings.joined(separator: "\n") }
     }
   }
-  private func deleteLibrary(_ library: Library) {
+  func removeLibraryFromList(_ library: Library) {
+    deleteLibrary(library, includingIndex: false)
+  }
+  private func deleteLibrary(_ library: Library, includingIndex: Bool = true) {
     perform {
+      let route = "api/libraries/\(library.id)" + (includingIndex ? "" : "/listing")
       let result: JSONValue = try await self.request(
-        "api/libraries/\(library.id)", method: "DELETE",
+        route, method: "DELETE",
         body: .object(["confirmed": .bool(true)]))
       for route in self.clipWindows.keys.filter({ $0.libraryID == library.id }) {
         self.clipWindows[route]?.pausePlayback?()

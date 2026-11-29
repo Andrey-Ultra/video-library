@@ -113,14 +113,75 @@ def metadata(path: Path) -> dict:
     width, height = video["width"], video["height"]
     if abs(rotation) % 180 == 90:
         width, height = height, width
+    format_start = _stream_seconds(raw.get("format", {}).get("start_time")) or 0.0
+    video_start = _stream_seconds(video.get("start_time"))
+    if video_start is None:
+        video_start = format_start
+    tracks = []
+    for stream in raw["streams"]:
+        if stream.get("codec_type") != "audio":
+            continue
+        tags = stream.get("tags", {})
+        start = _stream_seconds(stream.get("start_time"))
+        length = _stream_seconds(stream.get("duration"))
+        title = tags.get("title") or tags.get("name") or tags.get("handler_name", "")
+        if title in {"SoundHandler", "Core Media Audio"}:
+            title = ""
+        tracks.append(
+            {
+                "index": len(tracks),
+                "stream_index": stream["index"],
+                "title": title,
+                "language": tags.get("language", ""),
+                "channels": stream.get("channels", 0),
+                "sample_rate": int(stream.get("sample_rate") or 0),
+                "start_ms": round(((format_start if start is None else start) - video_start) * 1000),
+                "duration_ms": round(length * 1000) if length is not None else None,
+            }
+        )
     return {
         "duration_ms": max(1, round(float(duration) * 1000)),
         "width": width,
         "height": height,
         "fps": fps,
-        "has_audio": any(s["codec_type"] == "audio" for s in raw["streams"]),
+        "has_audio": bool(tracks),
+        "audio_tracks": tracks,
+        "timeline_start_ms": round(video_start * 1000),
+        "format_start_ms": round(format_start * 1000),
         "tags": {**video.get("tags", {}), **raw.get("format", {}).get("tags", {})},
     }
+
+
+def _stream_seconds(value):
+    try:
+        seconds = float(value)
+        return seconds if math.isfinite(seconds) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def audio_tracks(info):
+    """Normalize stream descriptors; old indexes described only the first track."""
+    tracks = info.get("audio_tracks")
+    if tracks is None:
+        return (
+            [{"index": 0, "title": "", "start_ms": 0, "duration_ms": None}] if info.get("has_audio") else []
+        )
+    if not isinstance(tracks, list):
+        raise ValueError("Invalid audio track metadata")
+    result = []
+    seen = set()
+    for track in tracks:
+        if (
+            not isinstance(track, dict)
+            or type(track.get("index")) is not int
+            or track["index"] < 0
+            or track["index"] in seen
+        ):
+            raise ValueError("Invalid audio track index")
+        seen.add(track["index"])
+        result.append({"title": "", "start_ms": 0, "duration_ms": None, **track})
+    return sorted(result, key=lambda track: track["index"])
 
 
 def frame_at(path: Path, time_ms: int, max_side: int = 1280):
@@ -231,7 +292,32 @@ def sampled_frames(path: Path, fps: float, max_side: int, start_ms: int = 0, *, 
             target = (math.floor(t_ms / step) + 1) * step
 
 
-def audio_chunk(path: Path, dest: Path, start_s: float, duration_s: float):
+def audio_chunk(path: Path, dest: Path, start_s: float, duration_s: float, audio_track: int = 0):
+    """Extract one stream on the video timeline, retaining gaps as silence.
+
+    Copy original timestamps across input seeking; resampling trims/pads to the
+    requested video-relative start. A silence bed also covers chunks beyond a
+    short stream's EOF, without mixing any other audio track into the result.
+    """
+    if type(audio_track) is not int or audio_track < 0:
+        raise ValueError("audio_track must be a nonnegative audio stream ordinal")
+    if not all(math.isfinite(t) for t in (start_s, duration_s)) or start_s < 0 or duration_s <= 0:
+        raise ValueError("Audio start/duration must be finite, with start >= 0 and duration > 0")
+    info = metadata(path)
+    if audio_track not in {track["index"] for track in audio_tracks(info)}:
+        raise ValueError(f"Audio track {audio_track + 1} does not exist")
+    origin = info["timeline_start_ms"] / 1000
+    seek = max(0, start_s + origin - info["format_start_ms"] / 1000)
+    # first_pts is expressed in INPUT samples, not the requested output rate.
+    # Shift the timeline in seconds first so zero works for every source rate.
+    # Otherwise 44.1/48 kHz audio gains increasing silence on later chunks.
+    filters = (
+        f"[0:a:{audio_track}]asetpts=PTS-({origin + start_s:.9f})/TB,"
+        "aresample=16000:async=1:first_pts=0,"
+        "asetpts=PTS-STARTPTS[speech];"
+        f"anullsrc=r=16000:cl=mono:d={duration_s:.9f}[silence];"
+        "[silence][speech]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[out]"
+    )
     subprocess.run(
         [
             "ffmpeg",
@@ -239,15 +325,17 @@ def audio_chunk(path: Path, dest: Path, start_s: float, duration_s: float):
             "-v",
             "error",
             "-y",
+            "-copyts",
             "-ss",
-            str(start_s),
+            f"{seek:.9f}",
             "-i",
             str(path),
-            "-t",
-            str(duration_s),
+            "-filter_complex",
+            filters,
             "-map",
-            "0:a:0",
-            "-vn",
+            "[out]",
+            "-t",
+            f"{duration_s:.9f}",
             "-ac",
             "1",
             "-ar",

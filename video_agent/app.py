@@ -5,6 +5,7 @@ from __future__ import annotations
 import fcntl
 import json
 import math
+import subprocess
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -14,8 +15,10 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import media
 from .app_state import AppState, LibraryBusyError
+from .config import parse_config
 from .model_assets import ModelAssets
 from .progress import ProgressTracker
+from .signatures import stage_signatures
 from .store import Store
 from .view_state import snapshot as snapshot
 
@@ -122,6 +125,12 @@ def create_app(directory=None):
             raise ValueError("Confirm removal of the library and its saved index first")
         return state.remove_library(library_id)
 
+    @app.delete("/api/libraries/{library_id}/listing")
+    def forget_library(library_id: str, body: dict):
+        if body.get("confirmed") is not True:
+            raise ValueError("Confirm removal of the library from the list first")
+        return state.forget_library(library_id)
+
     @app.delete("/api/libraries/{library_id}/index")
     def reset_library_index(library_id: str, body: dict):
         if body.get("confirmed") is not True:
@@ -178,8 +187,13 @@ def create_app(directory=None):
 
     @app.get("/api/libraries/{library_id}/videos/{video_id}")
     def video_details(library_id: str, video_id: int):
-        with Store(state.library(library_id)["path"], create=False) as store:
+        library = state.library(library_id)
+        with Store(library["path"], create=False) as store:
             video = store.video(video_id)
+            expected = stage_signatures(parse_config(library["config"]))
+            video["outdated"] = [
+                s["name"] for s in video["stages"] if s["signature"] != expected.get(s["name"])
+            ]
             video["counts"] = dict(
                 store.db.execute(
                     "SELECT kind,count(*) FROM items WHERE video_id=? GROUP BY kind", (video_id,)
@@ -196,6 +210,14 @@ def create_app(directory=None):
                 stat = path.stat()
                 video["size_bytes"] = stat.st_size
                 video["source_available"] = media.fingerprint(path) == video["fingerprint"]
+                if video["source_available"] and "audio_tracks" not in video["metadata"]:
+                    try:
+                        info = media.metadata(path)
+                        for key in ("audio_tracks", "timeline_start_ms", "format_start_ms"):
+                            if key in info:
+                                video["metadata"][key] = info[key]
+                    except (OSError, ValueError, subprocess.SubprocessError):
+                        pass  # Old transcripts remain readable if probing is unavailable.
             except OSError:
                 video["source_available"] = False
             roots = store.items(video_id, kind="summary", complete_only=True, limit=1)
@@ -204,13 +226,21 @@ def create_app(directory=None):
 
     @app.get("/api/libraries/{library_id}/videos/{video_id}/observations")
     def observations(
-        library_id: str, video_id: int, kind: str = "window", q: str = "", offset: int = 0, limit: int = 30
+        library_id: str,
+        video_id: int,
+        kind: str = "window",
+        q: str = "",
+        offset: int = 0,
+        limit: int = 30,
+        audio_track: int | None = None,
     ):
         from .server import validate_page
 
         validate_page(offset, limit)
         if kind not in {"summary", "episode", "event", "window", "speech", "ocr"}:
             raise ValueError("Invalid observation kind")
+        if audio_track is not None and (audio_track < 0 or kind != "speech"):
+            raise ValueError("audio_track requires speech and a nonnegative audio track ordinal")
         if len(q) > 2000:
             raise ValueError("Search is too long")
         with Store(state.library(library_id)["path"], create=False) as store:
@@ -221,6 +251,10 @@ def create_app(directory=None):
                 "AND s.name=i.stage AND s.status='complete')"
             )
             args = (video_id, kind, q.strip())
+            if audio_track is not None:
+                # Old first-track transcripts had no track attribute.
+                where += " AND coalesce(json_extract(i.payload,'$.audio_track'),0)=?"
+                args += (audio_track,)
             total = store.db.execute("SELECT count(*) FROM items i WHERE " + where, args).fetchone()[0]
             rows = store.db.execute(
                 "SELECT i.* FROM items i WHERE "

@@ -56,3 +56,19 @@ Downloader tests use small synthetic files and do not download model weights.
 Reproduce bugs in a temporary library first. Tests must not access the user's
 folders or indexes, require large downloads, or load a heavy model. Separate
 checks cover system OCR and AVPlayer.
+
+
+## Audio track identity
+
+`media.metadata` records `audio_tracks` using zero-based audio ordinals (`0:a:n`),
+plus the absolute stream index, title/language, and video-relative offset/duration.
+Channels within one stream are not separate tracks. `media.audio_chunk` extracts
+one stream into a video-timeline-aligned mono WAV, padding uncovered time with silence.
+Shift source timestamps by the chunk start before resampling with `first_pts=0`:
+FFmpeg interprets `first_pts` in input samples, so using a 16 kHz output-sample
+count there inserts false silence into later chunks of 44.1/48 kHz recordings.
+Speech checkpoints count committed `(track, chunk)` pairs. Speech payloads and search
+cards retain `audio_track` and `audio_track_title`; legacy speech means track 0.
+The speech implementation signature upgrade rebuilds only speech and dependent search.
+`AudioTracks.swift` owns native labels and filtered request identities. Its checks
+run through `scripts/check_project.py`, alongside real FFmpeg multi-stream fixtures.

@@ -296,21 +296,40 @@ class Indexer:
             )
 
     def _speech(self, video, backend, checkpoint):
-        if not video["metadata"]["has_audio"]:
+        tracks = media.audio_tracks(video["metadata"])
+        if not tracks:
             return
         duration_s = video["metadata"]["duration_ms"] / 1000
         chunk_s = self.config.speech.chunk_s
-        total = math.ceil(duration_s / chunk_s)
-        for index in range(checkpoint, total):
+        chunks = math.ceil(duration_s / chunk_s)
+        total = chunks * len(tracks)
+        # The checkpoint counts committed (track, chunk) pairs. Keeping chunks
+        # on the video timeline makes pause/resume independent of stream offsets.
+        for cursor in range(checkpoint, total):
             self._check()
+            track_position, index = divmod(cursor, chunks)
+            track = tracks[track_position]
+            track_index = track["index"]
             core_start, core_end = index * chunk_s, min((index + 1) * chunk_s, duration_s)
             # Context on both sides avoids cutting words. Assign sentences by midpoint
-            # so context is not blindly stored twice. Approximate ASR boundaries remain evidence.
+            # so context is not blindly stored twice. Extraction aligns delayed/short
+            # streams to this video-time range; no second stream offset is added here.
             start, end = max(0, core_start - 2), min(duration_s, core_end + 2)
-            with tempfile.TemporaryDirectory(prefix="video-library-audio-") as temp:
-                audio = Path(temp) / "speech.wav"
-                media.audio_chunk(Path(video["path"]), audio, start, end - start)
-                spans = backend.transcribe(audio)
+            track_start = track.get("start_ms", 0) / 1000
+            track_duration = track.get("duration_ms")
+            track_end = track_start + track_duration / 1000 if track_duration is not None else duration_s
+            spans = []
+            if max(core_start, track_start) < min(core_end, track_end):
+                with tempfile.TemporaryDirectory(prefix="video-library-audio-") as temp:
+                    audio = Path(temp) / "speech.wav"
+                    if track_index == 0:
+                        # Preserve the existing single-track extraction call contract.
+                        media.audio_chunk(Path(video["path"]), audio, start, end - start)
+                    else:
+                        media.audio_chunk(
+                            Path(video["path"]), audio, start, end - start, audio_track=track_index
+                        )
+                    spans = backend.transcribe(audio)
             with self.store.db:
                 self._progress()
                 for pos, span in enumerate(spans):
@@ -319,7 +338,8 @@ class Indexer:
                         raise ValueError("ASR returned non-finite timestamps")
                     if not core_start <= (a + b) / 2 < core_end or not span["text"].strip():
                         continue
-                    a_ms, b_ms = max(0, round(a * 1000)), min(round(b * 1000), round(duration_s * 1000))
+                    a_ms = max(0, round(a * 1000), math.ceil(track_start * 1000))
+                    b_ms = min(round(b * 1000), round(duration_s * 1000), math.floor(track_end * 1000))
                     if b_ms <= a_ms:
                         continue
                     words = []
@@ -328,29 +348,30 @@ class Indexer:
                         word_end = float(word["end_s"]) + start
                         if not all(math.isfinite(t) for t in (word_start, word_end)):
                             raise ValueError("ASR returned non-finite word timestamps")
-                        words.append({**word, "start_s": word_start, "end_s": word_end})
+                        word_start, word_end = max(word_start, a_ms / 1000), min(word_end, b_ms / 1000)
+                        if word_end > word_start:
+                            words.append({**word, "start_s": word_start, "end_s": word_end})
+                    key = f"{index}-{pos}" if track_index == 0 else f"track{track_index}-{index}-{pos}"
+                    payload = {
+                        "words": words,
+                        "language": span.get("language"),
+                        "chunk_language": span.get("chunk_language"),
+                        "timing_precision": "estimated_asr",
+                        "audio_track": track_index,
+                        "audio_track_title": track.get("title", ""),
+                    }
+                    if "stream_index" in track:
+                        payload["audio_stream_index"] = track["stream_index"]
                     self.store.put_item(
-                        item(
-                            video["id"],
-                            "speech",
-                            "speech",
-                            f"{index}-{pos}",
-                            a_ms,
-                            b_ms,
-                            span["text"],
-                            {
-                                "words": words,
-                                "language": span.get("language"),
-                                "chunk_language": span.get("chunk_language"),
-                                "timing_precision": "estimated_asr",
-                            },
-                        )
+                        item(video["id"], "speech", "speech", key, a_ms, b_ms, span["text"], payload)
                     )
                 self.store.db.execute(
                     "UPDATE stages SET checkpoint=? WHERE video_id=? AND name='speech'",
-                    (index + 1, video["id"]),
+                    (cursor + 1, video["id"]),
                 )
-            logger.info("  Speech chunk %d/%d", index + 1, total)
+            logger.info(
+                "  Speech track %d/%d · chunk %d/%d", track_position + 1, len(tracks), index + 1, chunks
+            )
 
     def _ocr(self, video, backend, checkpoint):
         cfg = self.config.ocr

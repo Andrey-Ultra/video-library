@@ -155,7 +155,9 @@ def synchronize(store):
             if video_id in before and before[video_id]["path"] != chosen["path"]:
                 renamed += 1
             metadata, error = asset["metadata"], asset.get("error")
-            if metadata == "{}" or error:
+            # Pre-multitrack indexes did not record stream descriptors. Probe
+            # unchanged sources once; do not invalidate their visual/OCR evidence.
+            if metadata == "{}" or error or "audio_tracks" not in json.loads(metadata):
                 try:
                     metadata, error = json.dumps(media.metadata(Path(chosen["path"]))), None
                 except Exception as exc:

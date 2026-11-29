@@ -28,7 +28,7 @@ the native Mac app or connect an AI agent through MCP. Your source videos stay u
 
 ## What it does
 
-- Describes scenes, transcribes speech and recognizes on-screen text.
+- Describes scenes, transcribes every audio track separately and recognizes on-screen text.
 - Builds event trees and summaries; searches by exact words or meaning.
 - Queues multiple folders, saves checkpoints and resumes unfinished work.
 - Downloads and manages local models, with settings suggested for your Mac.

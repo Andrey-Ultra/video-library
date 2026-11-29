@@ -182,11 +182,15 @@ class AppState:
         """Remove the library and its saved index as one confirmed action."""
         return self._delete_library_data(library_id, keep_library=False)
 
+    def forget_library(self, library_id):
+        """Forget the registered folder without accessing its saved index or drive."""
+        return self._delete_library_data(library_id, keep_library=False, delete_saved_index=False)
+
     def reset_library_index(self, library_id):
         """Keep the registered folder/settings, erase its index, and await setup."""
         return self._delete_library_data(library_id, keep_library=True)
 
-    def _delete_library_data(self, library_id, *, keep_library):
+    def _delete_library_data(self, library_id, *, keep_library, delete_saved_index=True):
         with self.queue_guard():
             library = self.library(library_id)
             with self.connect() as db:
@@ -194,13 +198,16 @@ class AppState:
                     "SELECT 1 FROM jobs WHERE library_id=? AND status IN ('starting','running','pausing')",
                     (library_id,),
                 ).fetchone():
+                    action = "deleting its index" if delete_saved_index else "removing it from the list"
                     raise LibraryBusyError(
-                        "Pause this library’s indexing task and wait for it to stop before deleting its index."
+                        f"Pause this library’s indexing task and wait for it to stop before {action}."
                     )
-                try:
-                    warnings = delete_index(library["path"])
-                except RuntimeError as exc:
-                    raise LibraryBusyError(str(exc)) from exc
+                warnings = []
+                if delete_saved_index:
+                    try:
+                        warnings = delete_index(library["path"])
+                    except RuntimeError as exc:
+                        raise LibraryBusyError(str(exc)) from exc
                 db.execute("DELETE FROM jobs WHERE library_id=?", (library_id,))
                 db.execute("DELETE FROM timings WHERE library_id=?", (library_id,))
                 if keep_library:
@@ -226,7 +233,7 @@ class AppState:
                 warnings.append("Some cached thumbnails could not be removed.")
         if keep_library:
             return {"library": self.library(library_id), "index_deleted": True, "warnings": warnings}
-        return {"removed": True, "index_deleted": True, "warnings": warnings}
+        return {"removed": True, "index_deleted": delete_saved_index, "warnings": warnings}
 
     def _save_folder_settings(self, library_id, folder, config, previous):
         from .pipeline import writer_lock

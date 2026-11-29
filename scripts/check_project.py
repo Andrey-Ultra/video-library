@@ -45,6 +45,11 @@ def main():
                     "Tests/MenuSummaryChecks.swift",
                 ],
                 "request-checks": ["Sources/LatestRequest.swift", "Tests/RequestChecks.swift"],
+                "audio-track-checks": [
+                    "Sources/Models.swift",
+                    "Sources/AudioTracks.swift",
+                    "Tests/AudioTrackChecks.swift",
+                ],
             }
             for name, files in checks.items():
                 binary = cache / name

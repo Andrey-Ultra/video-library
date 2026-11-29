@@ -13,7 +13,7 @@ from video_agent.signatures import backend_version, stage_signatures
 from video_agent.speech_options import PARAKEET_V2, PARAKEET_V3
 
 
-def test_legacy_pinned_speech_configs_keep_checkpoints(tmp_path):
+def test_legacy_pinned_speech_configs_keep_language_but_upgrade_track_implementation(tmp_path):
     for backend, model, package in (
         ("parakeet", PARAKEET_V2, "parakeet-mlx"),
         ("faster-whisper", "large-v3-turbo", "faster-whisper"),
@@ -26,7 +26,13 @@ def test_legacy_pinned_speech_configs_keep_checkpoints(tmp_path):
             "compute_type": "float16",
         }
         config = parse_config({"speech": legacy})
-        assert stage_signatures(config)["speech"] == signature("speech-v1", legacy, backend_version(package))
+        assert stage_signatures(config)["speech"] == signature(
+            "speech-v3-audio-timeline", legacy, backend_version(package)
+        )
+        for old_version in ("speech-v1", "speech-v2-all-tracks"):
+            assert stage_signatures(config)["speech"] != signature(
+                old_version, legacy, backend_version(package)
+            )
         path = tmp_path / "old.toml"
         path.write_text(f'[speech]\nbackend = "{backend}"\nmodel = "{model}"\n')
         assert stage_signatures(load_config(path))["speech"] == stage_signatures(config)["speech"]

@@ -14,8 +14,7 @@ import SwiftUI
   var player: AVPlayer? { playback.player }
   private var requestID = UUID()
   private var loads = LatestRequest()
-  private var listing: ListingQuery?
-  private struct ListingQuery: Equatable { let kind: String; let query: String }
+  private var listing: ClipObservationQuery?
   init(route: ClipRoute) { self.route = route }
   var prefix: String { "api/libraries/\(route.libraryID)/videos/\(route.videoID)" }
   func load(_ app: LibraryModel) async {
@@ -42,12 +41,12 @@ import SwiftUI
       self.error = error.localizedDescription
     }
   }
-  func list(_ app: LibraryModel, kind: String, query: String, more: Bool = false) async {
+  func list(_ app: LibraryModel, kind: String, query: String, audioTrack: Int? = nil, more: Bool = false) async {
     let request = UUID()
     requestID = request
     busy = true
     defer { if requestID == request { busy = false } }
-    let requestedListing = ListingQuery(kind: kind, query: query)
+    let requestedListing = ClipObservationQuery(kind: kind, query: query, audioTrack: audioTrack)
     let append = more && listing == requestedListing
     let offset = append ? observations.count : 0
     if listing != requestedListing { observations = []; total = 0 }
@@ -55,7 +54,7 @@ import SwiftUI
     do {
       let page: ObservationPage = try await app.query(
         prefix + "/observations",
-        parameters: ["kind": kind, "q": query, "offset": String(offset), "limit": "40"])
+        parameters: requestedListing.parameters(offset: offset))
       guard requestID == request, !Task.isCancelled else { return }
       observations = append ? observations + page.items : page.items
       total = page.total
@@ -90,6 +89,11 @@ struct ClipDetailView: View {
   @StateObject var clip: ClipModel
   @State private var tab = "Overview"
   @State private var search = ""
+  @State private var audioTrack = -1
+  var audioTrackFilter: Int? { tab == "Speech" && audioTrack >= 0 ? audioTrack : nil }
+  var observationQuery: ClipObservationQuery {
+    ClipObservationQuery(kind: kind, query: search, audioTrack: audioTrackFilter)
+  }
   init(clip: ClipModel) { _clip = StateObject(wrappedValue: clip) }
   var kind: String {
     ["Visual windows": "window", "Speech": "speech", "On-screen text": "ocr"][tab] ?? "event"
@@ -126,12 +130,23 @@ struct ClipDetailView: View {
         clip.selected = nil
         clip.playback.pause()
         clip.playback.clearSelection()
-        Task { await clip.list(app, kind: kind, query: "") }
       }
-      .task(id: search) {
+      .onChange(of: audioTrack) { _, _ in
+        guard tab == "Speech" else { return }
+        clip.selected = nil
+        clip.playback.pause()
+        clip.playback.clearSelection()
+      }
+      .onChange(of: clip.video?.audioTracks) { _, tracks in
+        if audioTrack >= 0 && !(tracks ?? []).contains(where: { $0.id == audioTrack }) {
+          audioTrack = -1
+        }
+      }
+      .task(id: observationQuery) {
         if !["Overview", "Video tree", "Index details"].contains(tab) {
+          let requested = observationQuery
           do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
-          await clip.list(app, kind: kind, query: search)
+          await clip.list(app, kind: requested.kind, query: requested.query, audioTrack: requested.audioTrack)
         }
       }
       .onDisappear { clip.playback.pause() }
@@ -159,7 +174,7 @@ struct ClipDetailView: View {
       ActionButton(label: "Reload", symbol: "arrow.clockwise") {
         Task {
           await clip.load(app)
-          await clip.list(app, kind: kind, query: search)
+          await clip.list(app, kind: kind, query: search, audioTrack: audioTrackFilter)
         }
       }
     }.padding(24).overlay(alignment: .bottom) { Palette.line.frame(height: 1) }
@@ -248,6 +263,25 @@ struct ClipDetailView: View {
         }.padding(12).background(Palette.panel, in: RoundedRectangle(cornerRadius: 6)).padding(
           .horizontal, 24
         ).padding(.top, 8)
+        if tab == "Speech", video.outdated?.contains("speech") == true {
+          Text("Speech needs updating to include all audio tracks. Add this library to the queue; other completed layers are kept.")
+            .font(.system(size: 11)).foregroundStyle(Palette.muted)
+            .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 24).padding(.top, 12)
+        }
+        if tab == "Speech", video.audioTracks.count > 1 {
+          VStack(alignment: .leading, spacing: 6) {
+            HStack {
+              Label("Audio track", systemImage: "waveform").foregroundStyle(Palette.muted)
+              Spacer()
+              Picker("Speech audio track", selection: $audioTrack) {
+                Text("All tracks").tag(-1)
+                ForEach(video.audioTracks) { track in Text(track.label).tag(track.id) }
+              }.labelsHidden().frame(maxWidth: 320, alignment: .trailing)
+            }
+            Text("Filter transcripts by audio track. Playback audio stays unchanged.").font(.system(size: 11))
+              .foregroundStyle(Palette.muted)
+          }.font(.system(size: 12)).padding(.horizontal, 24).padding(.top, 12)
+        }
         HStack {
           Text("\(clip.total) saved observations")
           Spacer()
@@ -261,7 +295,7 @@ struct ClipDetailView: View {
             ForEach(clip.observations) { node in observationCard(node) }
             if clip.observations.count < clip.total {
               ActionButton(label: "Load more", disabled: clip.busy) {
-                Task { await clip.list(app, kind: kind, query: search, more: true) }
+                Task { await clip.list(app, kind: kind, query: search, audioTrack: audioTrackFilter, more: true) }
               }
             }
             if clip.observations.isEmpty && !clip.busy {
@@ -297,6 +331,9 @@ struct ClipDetailView: View {
           ).font(.system(size: 12, weight: .medium, design: .monospaced)).foregroundStyle(
             Palette.accent)
           Spacer()
+          if let track = node.speechTrackLabel(in: clip.video?.audioTracks ?? []) {
+            Text(track).font(.system(size: 10)).foregroundStyle(Palette.muted)
+          }
           if node.kind == "ocr" {
             Text("SAMPLED FRAME").font(.system(size: 9)).foregroundStyle(Palette.muted)
           }
@@ -334,6 +371,9 @@ struct ClipDetailView: View {
           Text(clock(node.start_s, precise: true) + " – " + clock(node.end_s, precise: true)).font(
             .system(size: 13, design: .monospaced)
           ).foregroundStyle(Palette.accent).textSelection(.enabled)
+          if let track = node.speechTrackLabel(in: video.audioTracks) {
+            Label(track, systemImage: "waveform").font(.system(size: 12)).foregroundStyle(Palette.muted)
+          }
           Text(node.text).font(.system(size: 14)).lineSpacing(6).textSelection(.enabled)
           Text(node.id).font(.system(size: 11, design: .monospaced)).foregroundStyle(Palette.muted)
             .textSelection(.enabled)
@@ -348,6 +388,9 @@ struct ClipDetailView: View {
                 Text("\(other.kind.uppercased()) · \(clock(other.start_s,precise:true))").font(
                   .system(size: 10, design: .monospaced)
                 ).foregroundStyle(Palette.accent)
+                if let track = other.speechTrackLabel(in: video.audioTracks) {
+                  Text(track).font(.system(size: 10)).foregroundStyle(Palette.muted)
+                }
                 Text(other.text).font(.system(size: 12)).lineSpacing(4).textSelection(.enabled)
               }.padding(.vertical, 6)
             }

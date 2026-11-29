@@ -169,7 +169,9 @@ def test_offline_folder_is_kept_until_its_index_can_be_deleted(libraries):
     folder = Path(first["path"])
     offline = folder.with_name("offline")
     folder.rename(offline)
-    assert erase(client, first).status_code == 400
+    for response in (erase(client, first), erase_index(client, first)):
+        assert response.status_code == 400
+        assert "Reconnect" in response.json()["detail"]
     assert state.library(first["id"])
     assert (offline / INDEX_DIRECTORY / DB_NAME).is_file()
 
@@ -260,3 +262,118 @@ def test_reset_index_refuses_active_target_and_preserves_its_data(libraries, sta
     # An unrelated active library does not prevent resetting this idle one.
     assert erase_index(client, second).status_code == 200
     assert len(state.libraries()) == 2
+
+
+def forget(client, library, confirmed=True):
+    return client.request(
+        "DELETE",
+        f"/api/libraries/{library['id']}/listing",
+        json={"confirmed": confirmed},
+        headers=HEADERS,
+    )
+
+
+def test_forget_offline_folder_preserves_index_and_selects_remaining(libraries, monkeypatch):
+    state, client, (first, second) = libraries
+    state.select(first["path"])
+    folder = Path(first["path"])
+    offline = folder.with_name("offline")
+    folder.rename(offline)
+    saved_index = offline / INDEX_DIRECTORY / DB_NAME
+    before = saved_index.read_bytes()
+
+    def forbidden(_):
+        pytest.fail("removing a listing must not attempt index deletion")
+
+    monkeypatch.setattr("video_agent.app_state.delete_index", forbidden)
+    response = forget(client, first)
+    assert response.status_code == 200
+    assert response.json() == {"removed": True, "index_deleted": False, "warnings": []}
+    assert state.active_id() == second["id"]
+    assert [lib["id"] for lib in AppState(state.directory).libraries()] == [second["id"]]
+    assert saved_index.read_bytes() == before
+    assert (offline / "source.mp4").read_bytes() == b"source video must be preserved"
+
+
+def test_forget_preserves_open_index_and_saved_settings_for_readding(libraries):
+    state, client, (first, second) = libraries
+    config = first["config"]
+    config["proxy"]["resolution"] = "720p"
+    with Store(first["path"]) as store:
+        store.save_config(config)
+    with Store(first["path"], create=False) as reader:
+        transcript = reader.items(1, stage="speech")
+        checkpoint = reader.stage(1, "speech")["checkpoint"]
+        assert forget(client, first).status_code == 200
+        assert reader.items(1, stage="speech") == transcript
+        assert reader.stage(1, "speech")["checkpoint"] == checkpoint
+        assert reader.saved_config() == config
+    added = client.post("/api/libraries", json={"path": first["path"]}, headers=HEADERS)
+    assert added.status_code == 200
+    assert added.json()["id"] != first["id"] and added.json()["config"] == config
+    with Store(first["path"], create=False) as store:
+        assert store.items(1, stage="speech") == transcript
+        assert store.stage(1, "speech")["checkpoint"] == checkpoint
+
+
+def test_forgetting_last_offline_folder_stays_empty_after_restart(libraries):
+    state, client, libs = libraries
+    for lib in libs:
+        folder = Path(lib["path"])
+        offline = folder.with_name(folder.name + "-offline")
+        folder.rename(offline)
+        assert forget(client, lib).status_code == 200
+        assert (offline / INDEX_DIRECTORY / DB_NAME).is_file()
+    assert state.active_id() is None
+    with TestClient(create_app(state.directory)) as restarted:
+        view = restarted.get("/api/state").json()
+        assert view["libraries"] == [] and view["active_id"] is None
+
+
+def test_forget_requires_local_header_and_explicit_intent(libraries):
+    state, client, (first, second) = libraries
+    path = f"/api/libraries/{first['id']}/listing"
+    assert client.request("DELETE", path, json={"confirmed": True}).status_code == 403
+    for value in (False, "true", 1, None):
+        assert forget(client, first, value).status_code == 400
+    assert len(state.libraries()) == 2 and index_path(first["path"]).is_file()
+
+
+@pytest.mark.parametrize("status", ["queued", "paused", "interrupted"])
+def test_forget_removes_only_target_waiting_tasks_even_offline(libraries, status):
+    state, client, (first, second) = libraries
+    state.pause_queue()
+    a, b = state.launch(first["id"]), state.launch(second["id"])
+    state.update_job(a["id"], status=status)
+    folder = Path(first["path"])
+    offline = folder.with_name("offline")
+    folder.rename(offline)
+    assert forget(client, first).status_code == 200
+    assert [job["id"] for job in state.queue_jobs()] == [b["id"]]
+    assert state.queue_paused()
+    assert (offline / INDEX_DIRECTORY / DB_NAME).is_file()
+    with pytest.raises(ValueError, match="Job not found"):
+        state.job(a["id"])
+
+
+def test_forgetting_only_waiting_library_resets_empty_queue(libraries):
+    state, client, (first, second) = libraries
+    state.pause_queue()
+    state.launch(first["id"])
+    assert forget(client, first).status_code == 200
+    assert state.queue_jobs() == [] and not state.queue_paused()
+    assert index_path(first["path"]).is_file()
+
+
+@pytest.mark.parametrize("status", ["starting", "running", "pausing"])
+def test_forget_refuses_active_target_without_orphaning_worker(libraries, status):
+    state, client, (first, second) = libraries
+    state.pause_queue()
+    job = state.launch(first["id"])
+    state.update_job(job["id"], status=status)
+    response = forget(client, first)
+    assert response.status_code == 409 and "Pause" in response.json()["detail"]
+    assert state.job(job["id"])["status"] == status
+    assert state.library(first["id"])
+    assert index_path(first["path"]).is_file()
+    assert forget(client, second).status_code == 200
