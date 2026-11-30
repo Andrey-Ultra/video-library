@@ -108,14 +108,21 @@ def snapshot(state, tracker=None, library_id=None, include_queue=True, task=None
             item_counts = dict(store.db.execute("SELECT video_id,count(*) FROM items GROUP BY video_id"))
             vector_counts = dict(
                 store.db.execute(
-                    "SELECT i.video_id,count(*) FROM vectors v JOIN items i ON i.id=v.item_id GROUP BY i.video_id"
+                    # Keep vectors first: before embedding starts it is empty.
+                    # SQLite otherwise scans every large OCR row to probe vectors.
+                    "SELECT i.video_id,count(*) FROM vectors v CROSS JOIN items i ON i.id=v.item_id "
+                    "GROUP BY i.video_id"
                 )
             )
             summaries = {}
+            # Hierarchy publishes one canonical root per video. Primary-key
+            # lookups avoid scanning gigabytes of unrelated OCR payloads on every poll,
+            # including while no hierarchy stage has completed yet.
             for row in store.db.execute(
-                "SELECT i.video_id,i.text FROM items i WHERE i.kind='summary' AND EXISTS("
-                "SELECT 1 FROM stages s WHERE s.video_id=i.video_id AND s.name=i.stage AND s.status='complete') "
-                "ORDER BY i.start_ms,i.end_ms,i.id"
+                "SELECT i.video_id,i.text FROM stages s CROSS JOIN items i "
+                "ON i.id='v'||s.video_id||':hierarchy:root' "
+                "WHERE s.name='hierarchy' AND s.status='complete' "
+                "AND i.video_id=s.video_id AND i.stage=s.name AND i.kind='summary'"
             ):
                 summaries.setdefault(row["video_id"], row["text"])
             counts = {}
