@@ -144,11 +144,23 @@ struct MainView: View {
     }.padding(18).background(Palette.sidebar)
   }
   var topbar: some View {
-    HStack {
-      Text(model.state?.active?.path ?? "Choose a folder to begin")
-        .foregroundStyle(Palette.muted).textSelection(.enabled)
-        .fixedSize(horizontal: false, vertical: true)
-      Spacer()
+    VStack(alignment: .leading, spacing: 8) {
+      HStack {
+        Text(model.state?.active?.path ?? "Choose a folder to begin")
+          .foregroundStyle(Palette.muted).textSelection(.enabled)
+          .fixedSize(horizontal: false, vertical: true)
+        Spacer()
+      }
+      if let notice = model.connection.notice {
+        HStack(spacing: 8) {
+          if model.connection.needsRestart {
+            Image(systemName: "exclamationmark.triangle")
+          } else {
+            ProgressView().controlSize(.small)
+          }
+          Text(notice)
+        }.foregroundStyle(Palette.muted)
+      }
     }.font(.system(size: 12)).padding(.horizontal, 30).padding(.vertical, 14)
   }
   var heading: some View {

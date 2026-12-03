@@ -72,3 +72,15 @@ cards retain `audio_track` and `audio_track_title`; legacy speech means track 0.
 The speech implementation signature upgrade rebuilds only speech and dependent search.
 `AudioTracks.swift` owns native labels and filtered request identities. Its checks
 run through `scripts/check_project.py`, alongside real FFmpeg multi-stream fixtures.
+
+
+## Local service refresh failures
+
+`ServiceConnection.swift` distinguishes a failed state request from a confirmed
+local-service process exit. Timeouts and HTTP/decoding failures keep the last
+snapshot visible, show a nonmodal retry notice, and clear it after recovery.
+Polling backs off from 2 to 10 seconds. Only an exited process produces a modal
+reopen message, once per outage. Failed polls log their error domain/code and
+process liveness to `.cache/app/desktop-service.log`; never infer the original
+cause from the generic alert alone. Stale or cancelled refreshes must not change
+connection state. Native checks exercise temporary failures, recovery, and exits.

@@ -10,6 +10,7 @@ import SwiftUI
   @Published var indexSettings: IndexSettingsSession?
   @Published var mcpShown = false
   @Published var refreshing = false
+  @Published private(set) var connection = ServiceConnection()
   @Published var queueExpanded = false
   var hideToMenuBar: () -> Void = {}
   private var service: Process?
@@ -18,6 +19,7 @@ import SwiftUI
   private var errorLog: FileHandle?
   private var clipWindows: [ClipRoute: ClipWindowController] = [:]
   private var reportedJobFailures = Set<String>()
+  private var connectionAlert: String?
   let project: URL
   let stateDirectory: URL
   init() {
@@ -79,10 +81,11 @@ import SwiftUI
           monitor = Task {
             while !Task.isCancelled {
               do {
-                try await Task.sleep(for: .seconds(2))
+                try await Task.sleep(for: .seconds(self.connection.retryDelay))
                 try await reload()
               } catch is CancellationError { break } catch {
-                self.error = "Local service is unavailable. Reopen the app to reconnect."
+                guard !Task.isCancelled else { break }
+                self.recordRefreshFailure(error)
               }
             }
           }
@@ -146,7 +149,7 @@ import SwiftUI
     guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
       let value = try? JSONDecoder().decode(JSONValue.self, from: data)
       throw NSError(
-        domain: "VideoLibrary", code: 1,
+        domain: "VideoLibrary", code: (response as? HTTPURLResponse)?.statusCode ?? 0,
         userInfo: [
           NSLocalizedDescriptionKey: value?["detail"].string ?? "Local service request failed"
         ])
@@ -163,21 +166,43 @@ import SwiftUI
     guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
       let error = try? JSONDecoder().decode(JSONValue.self, from: data)
       throw NSError(
-        domain: "VideoLibrary", code: 1,
+        domain: "VideoLibrary", code: (response as? HTTPURLResponse)?.statusCode ?? 0,
         userInfo: [NSLocalizedDescriptionKey: error?["detail"].string ?? "Could not load evidence"])
     }
     return try JSONDecoder().decode(T.self, from: data)
   }
   func reload() async throws {
     let revision = latestReload.begin()
-    let value: Snapshot = try await request("api/state")
+    let value: Snapshot
+    do {
+      value = try await request("api/state")
+    } catch {
+      // An older poll must not report failure after a newer refresh succeeded.
+      guard latestReload.accepts(revision), !Task.isCancelled else { return }
+      throw error
+    }
     guard latestReload.accepts(revision), !Task.isCancelled else { return }
+    connection.succeeded()
+    if let connectionAlert, error == connectionAlert { error = nil }
+    connectionAlert = nil
     if state != value { state = value }
     if error == nil, let job = value.job, job.status == "failed",
       let detail = job.error, !detail.isEmpty, !reportedJobFailures.contains(job.id)
     {
       reportedJobFailures.insert(job.id)
       error = detail
+    }
+  }
+  private func recordRefreshFailure(_ failure: Error) {
+    let isRunning = service?.isRunning == true
+    let detail = failure as NSError
+    let line = "[\(ISO8601DateFormatter().string(from: Date()))] State refresh failed "
+      + "(\(detail.domain) \(detail.code), service_running=\(isRunning)): "
+      + "\(detail.localizedDescription)\n"
+    try? errorLog?.write(contentsOf: Data(line.utf8))
+    if let message = connection.failed(failure, serviceIsRunning: isRunning), error == nil {
+      connectionAlert = message
+      error = message
     }
   }
   func perform(_ action: @escaping @MainActor () async throws -> Void) {

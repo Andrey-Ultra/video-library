@@ -45,6 +45,7 @@ def main():
                     "Tests/MenuSummaryChecks.swift",
                 ],
                 "request-checks": ["Sources/LatestRequest.swift", "Tests/RequestChecks.swift"],
+                "connection-checks": ["Sources/ServiceConnection.swift", "Tests/ConnectionChecks.swift"],
                 "audio-track-checks": [
                     "Sources/Models.swift",
                     "Sources/AudioTracks.swift",
