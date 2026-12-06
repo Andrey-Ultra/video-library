@@ -13,7 +13,7 @@ from pathlib import Path
 from .config import load_config, parse_config
 from .index_storage import index_path
 from .progress import estimate
-from .signatures import stage_signatures
+from .saved_index import read_compatibility
 from .speech_options import speech_options
 from .store import DEPENDENTS, STAGES, Store
 
@@ -104,7 +104,7 @@ def snapshot(state, tracker=None, library_id=None, include_queue=True, task=None
             )
             locations = defaultdict(list)
             for file in files:
-                locations[file["video_id"]].append(file["path"])
+                locations[file["video_id"]].append(store.source_path(file["path"]))
             item_counts = dict(store.db.execute("SELECT video_id,count(*) FROM items GROUP BY video_id"))
             vector_counts = dict(
                 store.db.execute(
@@ -127,8 +127,11 @@ def snapshot(state, tracker=None, library_id=None, include_queue=True, task=None
                 summaries.setdefault(row["video_id"], row["text"])
             counts = {}
             config = parse_config(task["config"] if task else selected["config"])
-            signatures = stage_signatures(config)
+            expected = read_compatibility(config, store.saved_config())
+            read_signatures = {}
             for video in videos:
+                signatures = expected(video)
+                read_signatures[video["id"]] = signatures
                 count = item_counts.get(video["id"], 0)
                 vectors = vector_counts.get(video["id"], 0)
                 counts[video["id"]] = (count, vectors)
@@ -168,6 +171,7 @@ def snapshot(state, tracker=None, library_id=None, include_queue=True, task=None
                     historical_rates=state.timing_rates(config),
                     recent_rates=recent,
                     unstable_stages=unstable,
+                    read_signatures=read_signatures,
                 ),
             )
     except (FileNotFoundError, NotADirectoryError):

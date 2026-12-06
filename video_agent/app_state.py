@@ -110,11 +110,15 @@ class AppState:
             registered = db.execute("SELECT id,config FROM libraries WHERE path=?", (str(folder),)).fetchone()
         saved = None
         videos = []
+        changes = {"added": [], "changed_video_ids": []}
         if index_path(folder).is_file():
             with Store(folder, create=False) as store:
                 saved = store.saved_config()
                 if saved is not None:
                     videos = store.videos(limit=1_000_000)
+                    from .saved_index import source_changes
+
+                    changes = source_changes(store, videos)
         else:
             file = index_path(folder).parent / CONFIG_NAME
             if file.is_file():
@@ -125,12 +129,13 @@ class AppState:
         config = parse_config(
             saved if saved is not None else json.loads(registered["config"]) if registered else {}
         )
-        from .signatures import stage_signatures
+        from .saved_index import read_compatibility
         from .store import STAGES
 
-        signatures = stage_signatures(config)
+        expected = read_compatibility(config, saved)
 
         def unfinished(video):
+            signatures = expected(video)
             stages = {stage["name"]: stage for stage in video["stages"]}
             return bool(video["error"]) or any(
                 name not in stages
@@ -142,7 +147,11 @@ class AppState:
         return {
             "path": str(folder),
             "config": asdict(config),
-            "needs_resume": saved is not None and (not videos or any(unfinished(video) for video in videos)),
+            "needs_resume": saved is not None and (
+                not videos or bool(changes["added"]) or bool(changes["changed_video_ids"])
+                or any(unfinished(video) for video in videos)
+            ),
+            "source_changes": changes,
             "has_saved_config": saved is not None,
             "library_id": registered["id"] if registered else None,
         }
@@ -249,7 +258,11 @@ class AppState:
                 )
         try:
             with Store(folder, blocking=False) as store, writer_lock(store):
-                store.apply_config(asdict(config), stage_signatures(config))
+                # Saving unchanged imported settings must not invalidate evidence
+                # merely because its original runtime is unavailable here.
+                existing = store.saved_config()
+                if existing is None or asdict(parse_config(existing)) != asdict(config):
+                    store.apply_config(asdict(config), stage_signatures(config))
         except (BlockingIOError, RuntimeError) as exc:
             raise LibraryBusyError(
                 "Index is in use. Pause indexing and close active MCP requests, then retry."

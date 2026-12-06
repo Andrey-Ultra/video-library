@@ -30,6 +30,7 @@ DEPENDENTS = {
 
 class Store:
     def __init__(self, folder: str | Path, create: bool = True, blocking: bool = True):
+        self._source_paths = None
         self.readonly = not create
         self.folder = Path(folder).expanduser().resolve()
         if not self.folder.is_dir():
@@ -245,9 +246,17 @@ class Store:
             self.db.execute("UPDATE videos SET present=0")
             self.db.executemany("UPDATE videos SET present=1 WHERE path=?", [(str(p),) for p in paths])
 
-    @staticmethod
-    def _video_row(row):
+    def source_path(self, value):
+        if not self.readonly:
+            return value
+        if self._source_paths is None:
+            from .saved_index import SourcePaths
+            self._source_paths = SourcePaths(self.folder, self.db)
+        return self._source_paths.resolve(value)
+
+    def _video_row(self, row):
         result = dict(row)
+        result["path"] = self.source_path(result["path"])
         result["metadata"] = json.loads(result["metadata"])
         result["stages"] = []
         return result
@@ -400,6 +409,7 @@ class Store:
         if row is None:
             raise ValueError(f"Item {item_id} not found")
         item = self.unpack(row)
+        item["path"] = self.source_path(item["path"])
         item["children"] = [
             r[0]
             for r in self.db.execute(

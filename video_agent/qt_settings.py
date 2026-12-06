@@ -594,7 +594,9 @@ class IndexSettingsDialog(QDialog):
     def _update_compatibility(self):
         reasons = self._compatibility_reasons(self.collect())
         self.compatibility.setText(
-            "Some saved settings are unavailable on this computer:\n" + "\n".join(reasons) if reasons else ""
+            "Saved results can be browsed on this computer. To update the index, choose a compatible preset.\n"
+            "Changing models rebuilds the affected saved layers.\nUnavailable processing settings:\n"
+            + "\n".join(reasons) if reasons else ""
         )
         self.compatibility.setVisible(bool(reasons))
 

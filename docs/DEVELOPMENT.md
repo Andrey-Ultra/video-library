@@ -116,3 +116,19 @@ portable model selection and actual Qt-to-service startup. It does not validate
 CUDA inference. `platform_support` owns Windows LockFileEx leases and ready-file
 worker handoff; avoid adding direct `fcntl`, `pass_fds` or Unix parent assumptions
 outside that module. Keep legacy Mac layer fingerprints unchanged.
+
+
+## Reading indexes made on another platform
+
+Completed evidence remains readable when its original model runtime is unavailable.
+`saved_index.read_compatibility` keeps saved signatures for matching processing settings
+in read-only views independently of local package versions; indexing still uses the strict versioned signatures in `signatures.py`.
+Opening a completed folder never downloads models or enqueues work. Folder inspection
+checks for new/changed sources and unfinished stages before proposing processing.
+Unchanged configuration saves preserve legacy records with omitted default fields.
+
+`saved_index.SourcePaths` resolves saved paths against the currently opened root without
+rewriting the index. New synchronization records `source_root`; legacy indexes infer a
+common source ancestor. File availability and fingerprints are still checked before
+playback/frame inspection. Tests use synthetic Mac-to-Linux/Windows paths and verify
+that opening, browsing and saving unchanged settings preserve evidence and checkpoints.

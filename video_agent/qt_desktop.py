@@ -663,6 +663,9 @@ class LibraryWindow(QMainWindow):
             )
 
     def _inspected(self, inspection):
+        if inspection.get("has_saved_config") and not inspection.get("needs_resume", True):
+            self._mutate("api/libraries", {"path": inspection["path"]})
+            return
         if not inspection.get("has_saved_config"):
             self.show_settings(inspection, initial=True)
             return

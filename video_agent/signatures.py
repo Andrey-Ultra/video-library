@@ -16,7 +16,8 @@ def backend_version(package):
         return "not-installed"
 
 
-def stage_signatures(config: Config):
+def stage_signatures(config: Config, *, version_lookup=None):
+    version_lookup = version_lookup or backend_version
     visual_settings = asdict(config.visual)
     if config.visual.backend != "transformers":
         visual_settings.pop("device")  # Keep all existing Mac and API fingerprints.
@@ -24,7 +25,7 @@ def stage_signatures(config: Config):
         "visual-v1",
         visual_settings,
         prompts.PROMPT_VERSION,
-        backend_version({"mlx": "mlx-vlm", "transformers": "transformers"}.get(config.visual.backend, "httpx")),
+        version_lookup({"mlx": "mlx-vlm", "transformers": "transformers"}.get(config.visual.backend, "httpx")),
     )
     speech_config = asdict(config.speech)
     # Legacy English Whisper settings still mean English. The implementation
@@ -35,7 +36,7 @@ def stage_signatures(config: Config):
     speech = signature(
         "speech-v3-audio-timeline",
         speech_config,
-        backend_version("parakeet-mlx" if config.speech.backend == "parakeet" else "faster-whisper"),
+        version_lookup("parakeet-mlx" if config.speech.backend == "parakeet" else "faster-whisper"),
     )
     ocr_settings = asdict(config.ocr)
     if config.ocr.backend != "easyocr" or config.ocr.device == "cuda":
@@ -43,7 +44,7 @@ def stage_signatures(config: Config):
     ocr = signature(
         "ocr-v1",
         ocr_settings,
-        backend_version("pyobjc-framework-Vision" if config.ocr.backend == "vision" else "easyocr"),
+        version_lookup("pyobjc-framework-Vision" if config.ocr.backend == "vision" else "easyocr"),
     )
     # Off preserves all existing fingerprints. Proxies alter visual/OCR evidence,
     # so invalidate those stages and their normal dependents, never speech.
@@ -52,14 +53,15 @@ def stage_signatures(config: Config):
         visual = signature("analysis-proxy-v1", visual, proxy_settings)
         ocr = signature("analysis-proxy-v1", ocr, proxy_settings)
     hierarchy = signature("hierarchy-v2", config.hierarchy, visual)
-    embedding = embedding_namespace(config)
+    embedding = embedding_namespace(config, version_lookup=version_lookup)
     return {"visual": visual, "speech": speech, "ocr": ocr, "hierarchy": hierarchy, "embedding": embedding}
 
 
-def embedding_namespace(config):
+def embedding_namespace(config, *, version_lookup=None):
+    version_lookup = version_lookup or backend_version
     return signature(
         "embedding-v1",
         config.embedding,
         backends.QUERY_INSTRUCTION,
-        backend_version("mlx-embeddings" if config.embedding.backend == "mlx" else "sentence-transformers"),
+        version_lookup("mlx-embeddings" if config.embedding.backend == "mlx" else "sentence-transformers"),
     )

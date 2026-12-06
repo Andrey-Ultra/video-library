@@ -18,7 +18,6 @@ from .app_state import AppState, LibraryBusyError
 from .config import parse_config
 from .model_assets import ModelAssets
 from .progress import ProgressTracker
-from .signatures import stage_signatures
 from .store import Store
 from .view_state import snapshot as snapshot
 
@@ -190,7 +189,9 @@ def create_app(directory=None):
         library = state.library(library_id)
         with Store(library["path"], create=False) as store:
             video = store.video(video_id)
-            expected = stage_signatures(parse_config(library["config"]))
+            from .saved_index import read_compatibility
+
+            expected = read_compatibility(parse_config(library["config"]), store.saved_config())(video)
             video["outdated"] = [
                 s["name"] for s in video["stages"] if s["signature"] != expected.get(s["name"])
             ]
@@ -200,7 +201,7 @@ def create_app(directory=None):
                 )
             )
             video["locations"] = [
-                r[0]
+                store.source_path(r[0])
                 for r in store.db.execute(
                     "SELECT path FROM file_locations WHERE video_id=? ORDER BY path", (video_id,)
                 )

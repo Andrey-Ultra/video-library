@@ -184,6 +184,7 @@ def synchronize(store):
                 "INSERT INTO file_locations VALUES(?,?,?,?,?,?)",
                 [(r["path"], video_id, r["size"], r["mtime_ns"], r["device"], r["inode"]) for r in copies],
             )
+        store.db.execute("INSERT OR REPLACE INTO settings VALUES('source_root',?)", (str(store.folder),))
         removed = set(before) - set(assigned)
         store.db.executemany("DELETE FROM videos WHERE id=?", [(i,) for i in removed])
     return {

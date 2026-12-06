@@ -108,7 +108,9 @@ def units(video, name, config, item_count=0, vector_count=0):
     return total, total if stage.get("status") == "complete" else min(done, total)
 
 
-def estimate(videos, config, counts, historical_rates=None, recent_rates=None, unstable_stages=()):
+def estimate(
+    videos, config, counts, historical_rates=None, recent_rates=None, unstable_stages=(), read_signatures=None
+):
     rates, remaining, measured, completed_weight = {}, {}, 0.0, 0.0
     pending, unknown = False, []
     signatures = stage_signatures(config)
@@ -118,7 +120,9 @@ def estimate(videos, config, counts, historical_rates=None, recent_rates=None, u
         for video in videos:
             stage = next((s for s in video["stages"] if s["name"] == name), {})
             total, done = units(video, name, config, *counts.get(video["id"], (0, 0)))
-            compatible = stage.get("signature") == signatures[name] and name not in video.get("outdated", [])
+            compatible = stage.get("signature") == (read_signatures or {}).get(video["id"], signatures)[
+                name
+            ] and name not in video.get("outdated", [])
             if not compatible:
                 done = 0
             if compatible and done and stage.get("elapsed_s", 0) > 0:

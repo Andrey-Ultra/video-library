@@ -210,3 +210,29 @@ def test_saved_cuda_library_opens_settings_when_gpu_is_unavailable(window):
     window._check_models_and_enqueue(library)
     assert shown and not mutations
     window.client = None
+
+
+def test_completed_imported_mac_folder_opens_without_model_setup_or_queue(window):
+    cfg = asdict(load_config(profile="mac"))
+    inspection = {"path": "/media/chill", "config": cfg, "has_saved_config": True, "needs_resume": False}
+    actions, dialogs = [], []
+    window._mutate = lambda *args, **kwargs: actions.append((args, kwargs))
+    window.show_settings = lambda *args, **kwargs: dialogs.append((args, kwargs))
+    window._check_models_and_enqueue = lambda *args: pytest.fail("Viewing must not check or load models")
+    window._inspected(inspection)
+    assert actions == [(("api/libraries", {"path": "/media/chill"}), {})]
+    assert not dialogs
+
+
+def test_unfinished_imported_mac_folder_requires_compatible_processing_settings(window):
+    inspection = {
+        "path": "/media/chill",
+        "config": asdict(load_config(profile="mac")),
+        "has_saved_config": True,
+        "needs_resume": True,
+    }
+    actions, dialogs = [], []
+    window._mutate = lambda *args, **kwargs: actions.append((args, kwargs))
+    window.show_settings = lambda *args, **kwargs: dialogs.append((args, kwargs))
+    window._inspected(inspection)
+    assert not actions and dialogs == [((inspection,), {"initial": True})]

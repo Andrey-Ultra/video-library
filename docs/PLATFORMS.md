@@ -106,9 +106,15 @@ registry. **Connect your agent** copies MCP settings for that same registry.
 Closing the interface stops its HTTP service; the detached indexing worker keeps
 running. Checkpoints survive worker interruption and can be resumed.
 
-A Mac-created folder index can be opened on another platform. Choose a compatible
-CPU/CUDA configuration there: changing model/backend/sampling rebuilds only the
-affected layers and their dependents. Existing Mac configuration fingerprints
+A completed Mac-created index opens on Windows/Linux for browsing without MLX,
+Apple Vision, model downloads or a queued indexing job. Source paths are resolved
+relative to the opened folder, so a different drive mount does not require reindexing.
+Saved observations, transcripts, trees, playback and word searches remain available;
+semantic queries still require a compatible query encoder.
+
+New or changed sources and unfinished stages require processing. Choose a compatible
+CPU/CUDA configuration before starting or resuming indexing: changing model/backend/sampling
+rebuilds the affected layers and their dependents. Existing Mac configuration fingerprints
 are preserved; adding portable device fields does not invalidate Mac indexes.
 
 `python main.py ui` chooses SwiftUI on Mac and Qt elsewhere. For an explicit Qt

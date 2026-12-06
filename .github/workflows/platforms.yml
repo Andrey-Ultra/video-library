@@ -37,4 +37,4 @@ jobs:
           tests/test_index_storage.py tests/test_index_cleanup.py
           tests/test_model_assets.py tests/test_portable_models.py
           tests/test_qt_desktop.py tests/test_qt_client_details.py
-          tests/test_qt_settings.py
+          tests/test_qt_settings.py tests/test_saved_index.py
