@@ -11,7 +11,13 @@ from ..config import Config
 from .common import json_object, normalized
 from .contracts import Embedder, Generator, TextRecognizer, Transcriber
 from .embeddings import QUERY_INSTRUCTION, MLXEmbedder, SentenceEmbedder
-from .generation import MLXGenerator, MLXTextGenerator, OpenAIGenerator
+from .generation import (
+    MLXGenerator,
+    MLXTextGenerator,
+    OpenAIGenerator,
+    TransformersGenerator,
+    TransformersTextGenerator,
+)
 from .speech import ParakeetTranscriber, WhisperTranscriber
 from .text_recognition import EasyOCR, IsolatedVisionOCR, VisionOCR
 
@@ -25,6 +31,8 @@ __all__ = [
     "MLXGenerator",
     "MLXTextGenerator",
     "OpenAIGenerator",
+    "TransformersGenerator",
+    "TransformersTextGenerator",
     "ParakeetTranscriber",
     "WhisperTranscriber",
     "VisionOCR",
@@ -43,14 +51,17 @@ __all__ = [
 
 
 def generator(config: Config):
-    factories = {"mlx": MLXGenerator, "openai": OpenAIGenerator}
+    factories = {"mlx": MLXGenerator, "openai": OpenAIGenerator, "transformers": TransformersGenerator}
     if config.visual.backend not in factories:
         raise ValueError("Visual backend is disabled; cannot describe videos or answer questions locally")
     return factories[config.visual.backend](config.visual)
 
 
 def answer_generator(config: Config):
-    factories = {"mlx-text": MLXTextGenerator, "mlx": MLXGenerator, "openai": OpenAIGenerator}
+    factories = {
+        "mlx-text": MLXTextGenerator, "mlx": MLXGenerator, "openai": OpenAIGenerator,
+        "transformers-text": TransformersTextGenerator,
+    }
     if config.answer.backend not in factories:
         raise ValueError("Local answering is disabled; use search or connect an agent over MCP")
     return factories[config.answer.backend](config.answer)
@@ -78,6 +89,8 @@ def missing_dependencies(config: Config) -> list[str]:
         modules.append("mlx_vlm")
     if config.answer.backend == "mlx-text":
         modules.append("mlx_lm")
+    if config.visual.backend == "transformers" or config.answer.backend == "transformers-text":
+        modules.extend(["torch", "transformers", "accelerate"])
     if config.speech.backend == "parakeet":
         modules.append("parakeet_mlx")
     elif config.speech.backend == "faster-whisper":

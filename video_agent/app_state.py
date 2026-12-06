@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import json
 import os
 import shlex
@@ -16,6 +15,7 @@ import uuid
 from dataclasses import asdict
 from pathlib import Path
 
+from . import platform_support as fcntl
 from .config import parse_config
 from .index_storage import CONFIG_NAME, delete_index, index_path
 from .store import Store
@@ -398,7 +398,7 @@ class AppState:
             return
         try:
             with (self.directory / "queue-runner.log").open("ab") as log:
-                child = subprocess.Popen(
+                child = fcntl.spawn_with_lease(
                     [
                         sys.executable,
                         "-m",
@@ -407,15 +407,12 @@ class AppState:
                         str(self.directory),
                         "--job",
                         row[0],
-                        "--lock-fd",
-                        str(runner.fileno()),
                     ],
+                    runner,
                     cwd=PROJECT,
                     stdin=subprocess.DEVNULL,
                     stdout=log,
                     stderr=subprocess.STDOUT,
-                    pass_fds=(runner.fileno(),),
-                    start_new_session=True,
                 )
             threading.Thread(target=child.wait, daemon=True).start()
         finally:
@@ -625,11 +622,17 @@ class AppState:
             "mcpServers": {
                 "video-library": {
                     "command": sys.executable,
-                    "args": [str(PROJECT / "mcp_server.py"), "--active", "--state-dir", str(self.directory)],
+                    "args": ["-m", "video_agent.cli", "serve", "--active", "--state-dir", str(self.directory)],
                 }
             }
         }
 
     def mcp_command(self):
         config = self.mcp_config()["mcpServers"]["video-library"]
-        return shlex.join(["codex", "mcp", "add", "video-library", "--", config["command"], *config["args"]])
+        arguments = [config["command"], *config["args"]]
+        if fcntl.WINDOWS:
+            # PowerShell literal strings escape apostrophes by doubling them.
+            # Keep the executable token unquoted so it is invoked as a command.
+            quoted = ["'" + argument.replace("'", "''") + "'" for argument in arguments]
+            return "codex mcp add video-library -- " + " ".join(quoted)
+        return shlex.join(["codex", "mcp", "add", "video-library", "--", *arguments])

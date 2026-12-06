@@ -8,6 +8,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from . import media
+from .platform_support import file_identity
 
 
 def synchronize(store):
@@ -24,6 +25,7 @@ def synchronize(store):
         after = path.stat()
         if (stat.st_size, stat.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
             raise RuntimeError(f"File changed during refresh: {path.name}. Refresh again.")
+        device, inode = file_identity(stat)
         records.append(
             {
                 "path": str(path),
@@ -31,8 +33,8 @@ def synchronize(store):
                 "fingerprint": fp,
                 "size": stat.st_size,
                 "mtime_ns": stat.st_mtime_ns,
-                "device": stat.st_dev,
-                "inode": stat.st_ino,
+                "device": device,
+                "inode": inode,
             }
         )
     # Add identity information to a legacy index without touching evidence/stages.
@@ -70,7 +72,8 @@ def synchronize(store):
     def matches(asset, record):
         old_locations = locations_by_video[asset["id"]].values()
         for old in old_locations:
-            if (old["device"], old["inode"]) == (record["device"], record["inode"]):
+            identity = (record["device"], record["inode"])
+            if all(identity) and (old["device"], old["inode"]) == identity:
                 return True  # same source, possibly renamed or touched
         # Hash only candidate copies in full. A sampled collision cannot merge
         # different files, even if the first/middle/last megabytes are identical.
@@ -140,7 +143,7 @@ def synchronize(store):
         renamed = 0
         for record in records:
             current = Path(record["path"]).stat()
-            if (current.st_size, current.st_mtime_ns, current.st_dev, current.st_ino) != (
+            if (current.st_size, current.st_mtime_ns, *file_identity(current)) != (
                 record["size"],
                 record["mtime_ns"],
                 record["device"],

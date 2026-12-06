@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import json
 import os
 import sqlite3
@@ -9,6 +8,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from . import platform_support as fcntl
 from .index_storage import (
     CONFIG_NAME,
     DB_NAME,

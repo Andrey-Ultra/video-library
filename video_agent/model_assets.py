@@ -1,4 +1,4 @@
-"""Offline model inventory, Mac recommendations and explicit resumable downloads.
+"""Offline platform-specific model inventory and explicit resumable downloads.
 
 No weights are loaded here. A detached downloader owns a file lock and persists
 its state so closing the settings/app cannot turn an interrupted file into Ready.
@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import fcntl
 import hashlib
 import json
 import os
@@ -17,11 +16,28 @@ import subprocess
 import sys
 import tempfile
 import threading
+from dataclasses import asdict
 from pathlib import Path
 
-from .config import parse_config
+from . import platform_support as fcntl
+from .config import load_config, parse_config
 from .model_cache import hub_directory, snapshot_path, validate_snapshot
-from .model_catalog import CATALOG, IDS, mac_hardware, recommended_config, required_models
+from .model_catalog import (
+    ALL_CATALOG,
+    IDS,
+    backend_choices,
+    catalog_for_platform,
+    recommended_config,
+    recommended_preset,
+    required_models,
+    system_hardware,
+)
+from .model_catalog import (
+    CATALOG as CATALOG,
+)
+from .model_catalog import (
+    mac_hardware as mac_hardware,
+)
 
 
 def _read_state(path):
@@ -62,7 +78,7 @@ class ModelAssets:
     def __init__(self, directory):
         self.directory = Path(directory) / "model-downloads"
         self._checks = {}
-        self.hardware = mac_hardware()
+        self.hardware = system_hardware()
 
     def files(self, hub, repo):
         key = hashlib.sha256(f"{hub}:{repo}".encode()).hexdigest()
@@ -72,12 +88,14 @@ class ModelAssets:
         hub = hub_directory(config)
         state, lock = self.files(hub, entry["id"])
         previous = _read_state(state)
-        if lock.is_file():
-            with lock.open("rb") as handle:
-                try:
-                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError:
-                    return {**entry, **previous, "status": previous.get("status", "downloading")}
+        leases = [lock, lock.with_suffix(".launch.lock")] if fcntl.WINDOWS else [lock]
+        for lease in leases:
+            if lease.is_file():
+                with lease.open("rb") as handle:
+                    try:
+                        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        return {**entry, **previous, "status": previous.get("status", "downloading")}
         return self._cached_status(hub, entry, previous)
 
     def _cached_status(self, hub, entry, previous):
@@ -90,13 +108,14 @@ class ModelAssets:
             path = snapshot_path(hub, entry["id"])
             # Cache header validation only while the snapshot's files stay unchanged.
             stamp = (
-                tuple((p.name, p.stat().st_size, p.stat().st_mtime_ns) for p in sorted(path.iterdir()))
+                tuple((str(p.relative_to(path)), p.stat().st_size, p.stat().st_mtime_ns)
+                      for p in sorted(path.rglob("*")) if p.is_file())
                 if path and path.is_dir()
                 else ()
             )
             key = (str(path), stamp)
             if key not in self._checks:
-                validate_snapshot(path, entry["section"])
+                validate_snapshot(path, entry["section"], entry.get("format", "safetensors"))
                 self._checks = {**dict(list(self._checks.items())[-20:]), key: True}
             return {**entry, "status": "ready"}
         except (OSError, ValueError, KeyError, TypeError) as exc:
@@ -115,8 +134,12 @@ class ModelAssets:
         config = parse_config(raw)
         return {
             "hardware": self.hardware,
+            "platform": self.hardware.get("platform", "Darwin"),
             "recommended": recommended_config(self.hardware),
-            "models": [self.status(config, entry) for entry in CATALOG],
+            "recommended_preset": recommended_preset(self.hardware),
+            "presets": {name: asdict(load_config(profile=name)) for name in ("cpu", "cuda")},
+            "backend_choices": backend_choices(self.hardware),
+            "models": [self.status(config, entry) for entry in catalog_for_platform(self.hardware)],
             "required": required_models(config),
         }
 
@@ -126,12 +149,19 @@ class ModelAssets:
             raise ValueError("Choose a model from the local model list")
         hub = hub_directory(config)
         state, lock = self.files(hub, repo)
-        entry = next(e for e in CATALOG if e["id"] == repo)
+        entry = next(e for e in ALL_CATALOG if e["id"] == repo)
         current = self.status(config, entry)
         if current["status"] == "ready":
             return {"started": False}
         self.directory.mkdir(parents=True, exist_ok=True)
-        with lock.open("a+b") as handle:
+        with contextlib.ExitStack() as stack:
+            if fcntl.WINDOWS:
+                guard = stack.enter_context(lock.with_suffix(".launch.lock").open("a+b"))
+                try:
+                    fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    return {"started": False}
+            handle = stack.enter_context(lock.open("a+b"))
             try:
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
@@ -149,7 +179,7 @@ class ModelAssets:
             )
             _write(state, {"status": "downloading", "completed_files": 0, "total_files": 0})
             try:
-                process = subprocess.Popen(
+                process = fcntl.spawn_with_lease(
                     [
                         sys.executable,
                         "-m",
@@ -160,12 +190,9 @@ class ModelAssets:
                         str(hub),
                         "--state",
                         str(state),
-                        "--lock-fd",
-                        str(handle.fileno()),
                         *(["--repair"] if force else []),
                     ],
-                    pass_fds=(handle.fileno(),),
-                    start_new_session=True,
+                    handle,
                     stdin=subprocess.DEVNULL,
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
@@ -185,6 +212,12 @@ class ModelAssets:
         root = hub / ("models--" + repo.replace("/", "--"))
         self.directory.mkdir(parents=True, exist_ok=True)
         with contextlib.ExitStack() as stack:
+            if fcntl.WINDOWS:
+                guard = stack.enter_context(lease.with_suffix(".launch.lock").open("a+b"))
+                try:
+                    fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    raise ValueError("This model is starting its download. Wait and retry.") from None
             lock = stack.enter_context(lease.open("a+b"))
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -212,33 +245,69 @@ class ModelAssets:
                     for p in root.iterdir()
                 ):
                     raise ValueError("Model cache contains unrecognized files; nothing was deleted")
-                lsof = shutil.which("lsof") or "/usr/sbin/lsof"
-                try:
-                    result = subprocess.run(
-                        [lsof, "-t", "+D", str(root)], capture_output=True, text=True, timeout=15
-                    )
-                except (OSError, subprocess.SubprocessError):
-                    raise ValueError(
-                        "Could not check whether the model is in use; nothing was deleted"
-                    ) from None
-                if result.returncode == 0 or result.stdout.strip():
-                    raise ValueError("This model is open in another process. Close it and retry.")
-                if result.returncode != 1:
-                    raise ValueError("Could not verify open model files; nothing was deleted")
+                if fcntl.WINDOWS or (sys.platform.startswith("linux") and not shutil.which("lsof")):
+                    try:
+                        fcntl.assert_files_closed([path for path in root.rglob("*") if path.is_file()])
+                    except RuntimeError as exc:
+                        raise ValueError(str(exc)) from exc
+                else:
+                    self._assert_model_closed(root)
                 shutil.rmtree(root)
             state.unlink(missing_ok=True)
             self._checks.clear()
         return {"deleted": True}
 
+    @staticmethod
+    def _assert_model_closed(root):
+        lsof = shutil.which("lsof") or "/usr/sbin/lsof"
+        try:
+            result = subprocess.run(
+                [lsof, "-t", "+D", str(root)], capture_output=True, text=True, timeout=15
+            )
+        except (OSError, subprocess.SubprocessError):
+            raise ValueError(
+                "Could not check whether the model is in use; nothing was deleted"
+            ) from None
+        if result.returncode == 0 or result.stdout.strip():
+            raise ValueError("This model is open in another process. Close it and retry.")
+        if result.returncode != 1:
+            raise ValueError("Could not verify open model files; nothing was deleted")
+
+def _download_files(entry, siblings):
+    result = []
+    portable = "format" in entry
+    has_safe = any(f.rfilename.endswith(".safetensors") and "/" not in f.rfilename for f in siblings)
+    for file in siblings:
+        name = file.rfilename
+        if "\\" in name or ":" in name or name.startswith("/") or any(p in {".", ".."} for p in name.split("/")):
+            raise ValueError("Invalid model download filename")
+        if name.startswith("."):
+            continue
+        if not portable:
+            if "/" not in name:
+                result.append(file)
+            continue
+        if "/" in name:
+            # Pooling/normalization modules, never ONNX/OpenVINO duplicate weights.
+            if entry["format"] == "sentence-transformers" and len(name.split("/")) == 2:
+                directory, filename = name.split("/")
+                if directory[:1].isdigit() and filename == "config.json":
+                    result.append(file)
+        elif name.endswith((".json", ".safetensors", ".txt", ".model", ".jinja")):
+            result.append(file)
+        elif name == "model.bin" or (name.endswith(".bin") and not has_safe):
+            result.append(file)
+    return result
+
 
 def download(repo, hub, state, repair=False):
-    entry = next(e for e in CATALOG if e["id"] == repo)
+    entry = next(e for e in ALL_CATALOG if e["id"] == repo)
     checking = False
     try:
         from huggingface_hub import HfApi, hf_hub_download
 
         info = HfApi().model_info(repo, files_metadata=True)
-        files = [f for f in info.siblings if "/" not in f.rfilename and not f.rfilename.startswith(".")]
+        files = _download_files(entry, info.siblings)
         if not files or any(f.size is None or f.size < 0 for f in files):
             raise ValueError("Could not determine model download size. Retry later.")
         Path(hub).mkdir(parents=True, exist_ok=True)
@@ -269,10 +338,12 @@ def download(repo, hub, state, repair=False):
             local = hf_hub_download(
                 repo, file.rfilename, revision=info.sha, cache_dir=hub, force_download=repair
             )
-            path = Path(local).parent
+            path = Path(local)
+            for _ in Path(file.rfilename).parts:
+                path = path.parent
         _write(state, {"status": "checking", "completed_files": len(files), "total_files": len(files)})
         checking = True
-        validate_snapshot(path, entry["section"])
+        validate_snapshot(path, entry["section"], entry.get("format", "safetensors"))
         for file in files:
             local = path / file.rfilename
             if file.size is not None and local.stat().st_size != file.size:
@@ -308,9 +379,10 @@ def main():
     parser.add_argument("--model", choices=sorted(IDS), required=True)
     parser.add_argument("--hub", required=True)
     parser.add_argument("--state", required=True)
-    parser.add_argument("--lock-fd", type=int, required=True)
+    fcntl.add_lease_arguments(parser)
     parser.add_argument("--repair", action="store_true")
     args = parser.parse_args()
+    args.lock_fd = fcntl.acquire_child_lease(args)
     os.set_inheritable(args.lock_fd, False)
     try:
         download(args.model, Path(args.hub), Path(args.state), args.repair)

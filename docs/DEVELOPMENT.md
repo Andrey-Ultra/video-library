@@ -27,12 +27,14 @@ Downloader tests use small synthetic files and do not download model weights.
 | Indexing and tree construction | `pipeline.py`, pure validation in `hierarchy.py` |
 | Bounded temporary video cache | `proxy.py` |
 | Search and evidence-based answers | `library.py`, `answering.py` |
-| Model catalog and Mac recommendations | `model_catalog.py` |
+| Model catalog and platform recommendations | `model_catalog.py` |
 | Local model file checks without loading weights | `model_cache.py` |
 | Background downloads and model removal | `model_assets.py` |
 | HTTP routes / interface state snapshots | `app.py` / `view_state.py` |
 | MCP | `server.py` |
-| Native windows and application state | `desktop/Sources/Service.swift`, `DetailView.swift` |
+| Qt windows, local API client and clip inspection | `video_agent/qt_desktop.py`, `qt_settings.py`, `qt_client.py`, `qt_details.py` |
+| OS locks, detached workers and parent monitoring | `video_agent/platform_support.py` |
+| Native Mac windows and application state | `desktop/Sources/Service.swift`, `DetailView.swift` |
 | Settings, proxies and MCP connection | `SettingsView.swift`, `AnalysisProxyPanel.swift`, `MCPView.swift` |
 | Protection against stale asynchronous responses | `LatestRequest.swift` |
 
@@ -84,3 +86,33 @@ reopen message, once per outage. Failed polls log their error domain/code and
 process liveness to `.cache/app/desktop-service.log`; never infer the original
 cause from the generic alert alone. Stale or cancelled refreshes must not change
 connection state. Native checks exercise temporary failures, recovery, and exits.
+
+
+## Long indexing runs
+
+Semantic indexing visits observations, not just videos. Dense OCR at one frame
+per second can produce hundreds of thousands of long texts. Log per-file missing
+vector counts and separate model/commit durations before attributing slowdowns to
+SQLite or changing sampling quality. Resume counters refer to new rows in that
+pass; existing vectors are retained. Hierarchy descriptions retry invalid or
+truncated JSON once with a larger output budget and identical evidence; runtime
+failures still propagate, and persistent invalid output stays failed.
+
+
+## Windows/Linux desktop
+
+`desktop.launch` chooses Qt outside macOS; the Swift build path remains the Mac
+default. Qt uses the same HTTP routes and detached queue workers. Read callbacks
+carry request revisions, and cancelled/stale replies must not replace the current
+folder, tab, track or selection. The per-user Qt state directory is independent
+of the native development registry; tests always pass a temporary one. All Qt
+test modules share one session-scoped QApplication, so deferred widget deletion
+cannot outlive a per-module application instance.
+
+Install `.[dev,desktop]` to include offscreen Qt checks. Model adapter tests use
+fake runtimes and require `huggingface-hub`, without downloading weights. The
+Windows/Linux CI matrix exercises API/queue/storage, native OS lock subprocesses,
+portable model selection and actual Qt-to-service startup. It does not validate
+CUDA inference. `platform_support` owns Windows LockFileEx leases and ready-file
+worker handoff; avoid adding direct `fcntl`, `pass_fds` or Unix parent assumptions
+outside that module. Keep legacy Mac layer fingerprints unchanged.

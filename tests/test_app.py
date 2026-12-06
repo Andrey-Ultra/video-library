@@ -1,4 +1,6 @@
+import shlex
 import subprocess
+import sys
 import time
 from dataclasses import asdict
 
@@ -492,3 +494,31 @@ def test_deleting_last_queued_library_does_not_pause_new_library(worker_library,
     wait_for(lambda: state.job(job["id"])["status"] == "complete")
     with Store(second_folder, create=False) as store:
         assert len(store.videos()) == 1
+
+
+def test_mcp_launch_uses_installed_module_without_checkout_script(tmp_path):
+    state = AppState(tmp_path / "MCP state")
+    launch = state.mcp_config()["mcpServers"]["video-library"]
+    assert launch["command"] == sys.executable
+    assert launch["args"] == ["-m", "video_agent.cli", "serve", "--active", "--state-dir", str(state.directory)]
+
+
+def test_mcp_powershell_command_quotes_literal_paths(monkeypatch, tmp_path):
+    from video_agent import app_state
+
+    state = AppState(tmp_path / "state")
+    launch = {
+        "command": r"C:\Program Files\Python's\python.exe",
+        "args": ["-m", "video_agent.cli", "serve", "--active", "--state-dir",
+                 r"C:\Видео\User's $state `folder`"],
+    }
+    monkeypatch.setattr(state, "mcp_config", lambda: {"mcpServers": {"video-library": launch}})
+    monkeypatch.setattr(app_state.fcntl, "WINDOWS", True)
+    assert state.mcp_command() == (
+        r"codex mcp add video-library -- 'C:\Program Files\Python''s\python.exe' "
+        r"'-m' 'video_agent.cli' 'serve' '--active' '--state-dir' 'C:\Видео\User''s $state `folder`'"
+    )
+    monkeypatch.setattr(app_state.fcntl, "WINDOWS", False)
+    assert shlex.split(state.mcp_command()) == [
+        "codex", "mcp", "add", "video-library", "--", launch["command"], *launch["args"]
+    ]

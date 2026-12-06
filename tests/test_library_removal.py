@@ -1,9 +1,9 @@
-import fcntl
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
+from video_agent import platform_support as fcntl
 from video_agent.app import create_app
 from video_agent.app_state import AppState
 from video_agent.index_storage import DB_NAME, INDEX_DIRECTORY, index_path

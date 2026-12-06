@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import gc
-
 import numpy as np
 
 from .common import load_local_model, normalized, release_mlx
@@ -37,17 +35,27 @@ class SentenceEmbedder:
     def __init__(self, config):
         self.config = config
         self.model = None
+        self.device = None
 
     def encode(self, texts, query=False):
         from sentence_transformers import SentenceTransformer
 
         if self.model is None:
-            self.model = SentenceTransformer(self.config.model, device=self.config.device)
-            self.model.max_seq_length = 1024
-        if query:
+            from .torch_runtime import resolve_device
+
+            self.device = resolve_device(self.config.device)
+            self.model = load_local_model(
+                lambda repo: SentenceTransformer(repo, device=self.device),
+                self.config.model,
+            )
+            self.model.max_seq_length = min(self.model.max_seq_length, 1024)
+        if query and "qwen" in self.config.model.lower():
             texts = [f"Instruct: {QUERY_INSTRUCTION}\nQuery: {t}" for t in texts]
         return normalized(self.model.encode(texts, normalize_embeddings=True))
 
     def close(self):
-        self.model = None
-        gc.collect()
+        if self.model is not None:
+            from .torch_runtime import release_torch
+
+            self.model = None
+            release_torch(self.device)

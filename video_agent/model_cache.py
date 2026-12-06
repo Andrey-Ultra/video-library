@@ -30,17 +30,51 @@ def snapshot_path(hub, repo):
     return root / "snapshots" / revision
 
 
-def validate_snapshot(path, section):
+def validate_snapshot(path, section, model_format="safetensors"):
     if path is None or not path.is_dir():
         raise FileNotFoundError("Model is not downloaded")
     required = ["config.json"]
-    if section in {"visual", "embedding"}:
+    if section in {"visual", "embedding", "answer"}:
         required += ["tokenizer.json", "tokenizer_config.json"]
     if section == "visual":
         required += ["preprocessor_config.json"]
     for name in required:
         if not (path / name).is_file():
             raise ValueError(f"Model is incomplete: missing {name}")
+    if model_format == "ctranslate2":
+        required += ["tokenizer.json", "model.bin"]
+        if not any((path / name).is_file() for name in ("vocabulary.json", "vocabulary.txt")):
+            raise ValueError("Model is incomplete: missing vocabulary")
+        for name in required:
+            if not (path / name).is_file():
+                raise ValueError(f"Model is incomplete: missing {name}")
+        if (path / "model.bin").stat().st_size < 4:
+            raise ValueError("Incomplete CTranslate2 weights")
+        for name in ("config.json", "tokenizer.json", "vocabulary.json"):
+            if (path / name).is_file():
+                json.loads((path / name).read_text(encoding="utf-8"))
+        return
+    if model_format == "sentence-transformers":
+        if not (path / "modules.json").is_file():
+            raise ValueError("Model is incomplete: missing modules.json")
+        modules = json.loads((path / "modules.json").read_text(encoding="utf-8"))
+        if not isinstance(modules, list):
+            raise ValueError("Invalid sentence-transformers module list")
+        for module in modules:
+            name = module.get("path") if isinstance(module, dict) else None
+            if (
+                not isinstance(name, str) or name in {".", ".."} or "\\" in name
+                or ":" in name or (name and Path(name).name != name)
+            ):
+                raise ValueError("Invalid sentence-transformers module path")
+            module_type = module.get("type", "")
+            if not isinstance(module_type, str):
+                raise ValueError("Invalid sentence-transformers module type")
+            if name and not module_type.endswith(".Normalize"):
+                file = path / name / "config.json"
+                if not file.is_file():
+                    raise ValueError(f"Model is incomplete: missing {name}/config.json")
+                json.loads(file.read_text(encoding="utf-8"))
     for file in path.glob("*.json"):
         if not file.name.startswith("."):
             json.loads(file.read_text())
@@ -58,7 +92,7 @@ def validate_snapshot(path, section):
     if not weights:
         raise ValueError("Model has no weight files")
     for name in weights:
-        if Path(name).name != name:
+        if "\\" in name or ":" in name or Path(name).name != name or name in {".", ".."}:
             raise ValueError("Invalid model weight filename")
         file = path / name
         if not file.is_file():

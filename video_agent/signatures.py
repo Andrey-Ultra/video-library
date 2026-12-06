@@ -17,11 +17,14 @@ def backend_version(package):
 
 
 def stage_signatures(config: Config):
+    visual_settings = asdict(config.visual)
+    if config.visual.backend != "transformers":
+        visual_settings.pop("device")  # Keep all existing Mac and API fingerprints.
     visual = signature(
         "visual-v1",
-        config.visual,
+        visual_settings,
         prompts.PROMPT_VERSION,
-        backend_version("mlx-vlm" if config.visual.backend == "mlx" else "httpx"),
+        backend_version({"mlx": "mlx-vlm", "transformers": "transformers"}.get(config.visual.backend, "httpx")),
     )
     speech_config = asdict(config.speech)
     # Legacy English Whisper settings still mean English. The implementation
@@ -34,9 +37,12 @@ def stage_signatures(config: Config):
         speech_config,
         backend_version("parakeet-mlx" if config.speech.backend == "parakeet" else "faster-whisper"),
     )
+    ocr_settings = asdict(config.ocr)
+    if config.ocr.backend != "easyocr" or config.ocr.device == "cuda":
+        ocr_settings.pop("device")  # Legacy EasyOCR already used CUDA.
     ocr = signature(
         "ocr-v1",
-        config.ocr,
+        ocr_settings,
         backend_version("pyobjc-framework-Vision" if config.ocr.backend == "vision" else "easyocr"),
     )
     # Off preserves all existing fingerprints. Proxies alter visual/OCR evidence,

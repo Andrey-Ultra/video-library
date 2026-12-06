@@ -38,7 +38,7 @@ def item(video_id, stage, kind, key, start_ms, end_ms, text, payload=None):
 
 @contextlib.contextmanager
 def writer_lock(store):
-    import fcntl
+    from . import platform_support as fcntl
 
     with (store.directory / "index.lock").open("a") as lock:
         try:
@@ -421,6 +421,12 @@ class Indexer:
             return
         size = self.config.hierarchy.group_size
         nodes, edges, events = [], [], []
+        if checkpoint:
+            logger.info(
+                "  Event tree · %s · reusing %d saved steps; cached groups and summaries are not regenerated",
+                Path(video["path"]).name,
+                checkpoint,
+            )
         for offset in range(0, len(leaves), size):
             self._check()
             batch = leaves[offset : offset + size]
@@ -526,26 +532,47 @@ class Indexer:
             }
             for n in batch
         ]
-        data = backends.json_object(
-            backend.generate(
-                prompts.SUMMARY + json.dumps(evidence), max_tokens=384, schema=prompts.SUMMARY_SCHEMA
+        for attempt in range(2):
+            self._check()
+            reminder = (
+                "The previous response was incomplete or invalid. Return a complete JSON object "
+                "with one concise, nonempty description under 100 words.\n"
+                if attempt
+                else ""
             )
-        )
-        return item(
-            video_id,
-            "hierarchy",
-            kind,
-            key,
-            batch[0]["start_ms"],
-            batch[-1]["end_ms"],
-            data.get("description"),
-            {
-                "level": level,
-                "grouping": "bounded_chronological_batch",
-                "timing_precision": "child_bounds",
-                "scope": "visual",
-            },
-        )
+            # Runtime/backend failures must propagate. Retry only invalid output,
+            # keeping the same evidence, item ID and source-time bounds.
+            response = backend.generate(
+                reminder + prompts.SUMMARY + json.dumps(evidence),
+                max_tokens=384 * (attempt + 1),
+                schema=prompts.SUMMARY_SCHEMA,
+            )
+            try:
+                data = backends.json_object(response)
+                return item(
+                    video_id,
+                    "hierarchy",
+                    kind,
+                    key,
+                    batch[0]["start_ms"],
+                    batch[-1]["end_ms"],
+                    data.get("description"),
+                    {
+                        "level": level,
+                        "grouping": "bounded_chronological_batch",
+                        "timing_precision": "child_bounds",
+                        "scope": "visual",
+                    },
+                )
+            except ValueError as exc:
+                if attempt:
+                    raise
+                logger.warning(
+                    "Retrying invalid/incomplete hierarchy description (video %s, node %s): %s",
+                    video_id,
+                    key,
+                    exc,
+                )
 
     def _embedding(self, video, backend, checkpoint):
         namespace = embedding_namespace(self.config)
@@ -558,13 +585,23 @@ class Indexer:
             (video["id"], namespace),
         ).fetchall()
         size = self.config.embedding.batch_size
+        name = Path(video["path"]).name
+        logger.info(
+            "  Search vectors · %s · %d missing items this run; saved checkpoint %d",
+            name,
+            len(rows),
+            checkpoint,
+        )
         for offset in range(0, len(rows), size):
             self._check()
             batch = rows[offset : offset + size]
+            started = time.perf_counter()
             vectors = backend.encode([r["text"] for r in batch])
             if len(vectors) != len(batch):
                 raise ValueError("Embedding count does not match item count")
             vectors = backends.normalized(vectors)
+            model_s = time.perf_counter() - started
+            started = time.perf_counter()
             with self.store.db:
                 self._progress(checkpoint + min(offset + size, len(rows)))
                 self.store.db.executemany(
@@ -574,4 +611,13 @@ class Indexer:
                         for row, vector in zip(batch, vectors, strict=True)
                     ],
                 )
-            logger.info("  Embeddings %d/%d", min(offset + size, len(rows)), len(rows))
+            save_s = time.perf_counter() - started
+            logger.info(
+                "  Search vectors · %s · %d/%d new · %.2f items/s (model %.2fs, save %.2fs)",
+                name,
+                min(offset + size, len(rows)),
+                len(rows),
+                len(batch) / max(model_s + save_s, 1e-9),
+                model_s,
+                save_s,
+            )

@@ -1,12 +1,13 @@
 import contextlib
-import fcntl
 import os
 import sqlite3
 import uuid
+from pathlib import Path
 
 import pytest
 
 from video_agent import index_storage
+from video_agent import platform_support as fcntl
 from video_agent.index_storage import DB_NAME, cleanup_deleted_index, delete_index
 from video_agent.store import Store
 
@@ -32,8 +33,9 @@ def test_cleanup_tolerates_sidecar_removed_automatically_by_filesystem(tmp_path,
 
     def auto_sidecar(path, *, dir_fd=None):
         name = os.fspath(path)
-        if name == DB_NAME:
-            unlink("._" + DB_NAME, dir_fd=dir_fd)
+        if Path(name).name == DB_NAME:
+            sidecar = Path(name).with_name("._" + DB_NAME) if dir_fd is None else "._" + DB_NAME
+            unlink(sidecar, dir_fd=dir_fd)
         try:
             return unlink(path, dir_fd=dir_fd)
         except FileNotFoundError:
@@ -43,7 +45,7 @@ def test_cleanup_tolerates_sidecar_removed_automatically_by_filesystem(tmp_path,
     monkeypatch.setattr(os, "scandir", ordered_scandir)
     monkeypatch.setattr(os, "unlink", auto_sidecar)
     cleanup_deleted_index(directory)
-    assert "._" + DB_NAME in missing
+    assert any(Path(name).name == "._" + DB_NAME for name in missing)
     assert not directory.exists()
 
 
@@ -52,7 +54,7 @@ def test_cleanup_still_reports_permission_errors(tmp_path, monkeypatch):
     original = os.unlink
 
     def denied(path, *, dir_fd=None):
-        if os.fspath(path) == DB_NAME:
+        if Path(path).name == DB_NAME:
             raise PermissionError("drive denied deletion")
         return original(path, dir_fd=dir_fd)
 

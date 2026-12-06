@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import fcntl
 import json
 import math
 import subprocess
@@ -14,6 +13,7 @@ from fastapi.responses import FileResponse, Response
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import media
+from . import platform_support as fcntl
 from .app_state import AppState, LibraryBusyError
 from .config import parse_config
 from .model_assets import ModelAssets
@@ -99,7 +99,7 @@ def create_app(directory=None):
                     cfg = json.loads(cfg)
                 if job["status"] in {"queued", "starting", "running", "pausing"} and any(
                     cfg.get(section, {}).get("model") == repo
-                    and cfg.get(section, {}).get("backend") in {"mlx", "mlx-text", "parakeet"}
+                    and cfg.get(section, {}).get("backend") in {"mlx", "mlx-text", "parakeet", "transformers", "transformers-text", "faster-whisper", "sentence-transformers"}
                     for section in ("visual", "speech", "embedding", "answer")
                 ):
                     raise LibraryBusyError(

@@ -1,0 +1,40 @@
+name: Portable desktop
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  portable:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      QT_QPA_PLATFORM: offscreen
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install Linux Qt runtime libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libopengl0 libxcb-cursor0 libpulse0
+      - name: Install lightweight test dependencies
+        run: python -m pip install -e ".[dev,desktop]" "huggingface-hub>=0.34,<2"
+      - name: Lint
+        run: python -m ruff check --no-cache video_agent tests scripts
+      - name: Test portable service, models and Qt client without weights
+        run: >-
+          python -m pytest -q
+          tests/test_platform_support.py tests/test_app.py tests/test_mcp.py
+          tests/test_storage_queue_edges.py tests/test_sync.py
+          tests/test_index_storage.py tests/test_index_cleanup.py
+          tests/test_model_assets.py tests/test_portable_models.py
+          tests/test_qt_desktop.py tests/test_qt_client_details.py
+          tests/test_qt_settings.py

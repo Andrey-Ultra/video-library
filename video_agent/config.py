@@ -28,6 +28,7 @@ def _valid_setting_type(default, value):
 class VisualConfig:
     backend: str = "mlx"
     model: str = "mlx-community/Qwen3-VL-2B-Instruct-4bit"
+    device: str = "cuda"
     window_s: float = 10.0
     overlap_s: float = 2.0
     frames_per_window: int = 6
@@ -50,6 +51,7 @@ class SpeechConfig:
 @dataclass
 class OCRConfig:
     backend: str = "vision"
+    device: str = "cuda"
     sample_fps: float = 1.0
     max_side: int = 1280
     min_confidence: float = 0.4
@@ -72,6 +74,7 @@ class HierarchyConfig:
 @dataclass
 class AnswerConfig:
     backend: str = "mlx-text"
+    device: str = "cuda"
     model: str = "mlx-community/Qwen3-4B-Instruct-2507-4bit"
     max_tokens: int = 768
     base_url: str = "http://localhost:8000/v1"
@@ -112,15 +115,18 @@ class Config:
                 if not _valid_setting_type(setting.default, getattr(settings, setting.name)):
                     raise ValueError(f"Invalid type: {section.name}.{setting.name}")
         choices = {
-            "visual": {"mlx", "openai", "none"},
+            "visual": {"mlx", "transformers", "openai", "none"},
             "speech": {"parakeet", "faster-whisper", "none"},
             "ocr": {"vision", "easyocr", "none"},
             "embedding": {"mlx", "sentence-transformers", "none"},
-            "answer": {"mlx-text", "mlx", "openai", "none"},
+            "answer": {"mlx-text", "mlx", "transformers-text", "openai", "none"},
         }
         for section, allowed in choices.items():
             if getattr(self, section).backend not in allowed:
                 raise ValueError(f"{section}.backend must be one of {sorted(allowed)}")
+        for section in ("visual", "speech", "ocr", "embedding", "answer"):
+            if getattr(self, section).device not in {"cpu", "cuda", "auto"}:
+                raise ValueError(f"{section}.device must be cpu, cuda or auto")
         if not isinstance(self.proxy.resolution, str) or self.proxy.resolution not in {
             "original",
             "1080p",
@@ -181,16 +187,40 @@ class Config:
 
 def load_config(path: str | Path | None = None, profile: str | None = None) -> Config:
     config = Config()
-    if profile == "cuda":
-        config.visual.backend = "openai"
-        config.visual.model = "Qwen/Qwen3-VL-8B-Instruct"
-        config.answer.backend = "openai"
-        config.answer.model = "Qwen/Qwen3-VL-8B-Instruct"
+    if profile == "auto":
+        profile = "mac" if platform.system() == "Darwin" else "cuda" if cuda_available() else "cpu"
+    elif profile is None and platform.system() != "Darwin":
+        # Default startup never initializes CUDA or selects Mac-only packages.
+        # Explicit Auto recommendations may choose an available NVIDIA device.
+        profile = "cpu"
+    if profile in {"cuda", "cpu"}:
+        gpu = profile == "cuda"
+        device = "cuda" if gpu else "cpu"
+        config.visual.backend = "transformers"
+        config.visual.model = "Qwen/Qwen3-VL-2B-Instruct" if gpu else "HuggingFaceTB/SmolVLM-500M-Instruct"
+        config.visual.device = device
+        config.visual.frames_per_window = 4 if gpu else 2
+        config.visual.max_side = 448 if gpu else 384
+        config.answer.backend = "transformers-text"
+        config.answer.model = "Qwen/Qwen3-1.7B" if gpu else "Qwen/Qwen3-0.6B"
+        config.answer.device = device
         config.speech.backend = "faster-whisper"
-        config.speech.model = "large-v3-turbo"
+        config.speech.model = (
+            "mobiuslabsgmbh/faster-whisper-large-v3-turbo" if gpu else "Systran/faster-whisper-small"
+        )
+        config.speech.device = device
+        config.speech.compute_type = "float16" if gpu else "int8"
         config.ocr.backend = "easyocr"
+        config.ocr.device = device
         config.embedding.backend = "sentence-transformers"
-        config.embedding.model = "Qwen/Qwen3-Embedding-0.6B"
+        config.embedding.model = (
+            "Qwen/Qwen3-Embedding-0.6B"
+            if gpu else "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+        )
+        config.embedding.device = device
+        config.embedding.batch_size = 16 if gpu else 8
+        config.proxy.resolution = "1080p" if gpu else "720p"
+        config.proxy.max_fps = 15 if gpu else 5
     elif profile == "quality":
         config.visual.model = "mlx-community/Qwen3-VL-4B-Instruct-4bit"
     elif profile not in (None, "mac", "fast"):
@@ -229,6 +259,16 @@ def signature(*values) -> str:
         return asdict(value) if hasattr(value, "__dataclass_fields__") else value
 
     return hashlib.sha256(json.dumps([convert(v) for v in values], sort_keys=True).encode()).hexdigest()
+
+
+def cuda_available() -> bool:
+    """Capability check only; never load model weights during recommendation."""
+    try:
+        import torch
+
+        return bool(torch.cuda.is_available())
+    except (ImportError, OSError, RuntimeError):
+        return False
 
 
 def is_apple_silicon() -> bool:

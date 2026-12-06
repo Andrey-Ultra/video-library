@@ -1,4 +1,3 @@
-import fcntl
 import hashlib
 import json
 import struct
@@ -9,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from video_agent import model_assets as assets
+from video_agent import platform_support as fcntl
 from video_agent.app import create_app
 from video_agent.backends.common import ModelSetupError, load_local_model
 from video_agent.config import Config, parse_config
@@ -36,6 +36,9 @@ def tiny_snapshot(hub, repo=REPO, revision="abc", sharded=False):
 def setup(tmp_path, monkeypatch):
     monkeypatch.delenv("HF_HOME", raising=False)
     monkeypatch.delenv("HF_HUB_CACHE", raising=False)
+    # These are legacy Mac inventory contracts; portable inventories have their
+    # own explicit platform fixtures in test_portable_models.py.
+    monkeypatch.setattr(assets, "system_hardware", lambda: {"platform": "Darwin", "memory_gb": 16})
     cfg = Config()
     cfg.runtime.cache_dir = str(tmp_path / "models")
     return cfg, assets.hub_directory(cfg), assets.ModelAssets(tmp_path / "state")
@@ -161,6 +164,7 @@ def test_no_space_is_reported_before_downloading(setup, monkeypatch):
     assert not calls and "disk space" in json.loads(state.read_text())["error"]
 
 
+@pytest.mark.skipif(fcntl.WINDOWS, reason="Unix descriptor inheritance; Windows has lease-handoff subprocess tests")
 def test_download_is_deduplicated_and_child_inherits_lease(setup, monkeypatch):
     cfg, hub, manager = setup
     spawned = []
@@ -224,7 +228,8 @@ def test_delete_model_removes_only_its_cache_and_can_download_again(setup, monke
     assert manager.status(cfg, assets.CATALOG[0])["status"] == "missing"
     started = []
     monkeypatch.setattr(
-        assets.subprocess, "Popen", lambda *a, **k: started.append(a) or SimpleNamespace(wait=lambda: None)
+        assets.fcntl, "spawn_with_lease",
+        lambda args, lease, **kwargs: started.append(args) or SimpleNamespace(wait=lambda: None)
     )
     assert manager.start(asdict(cfg), REPO)["started"] and len(started) == 1
 
@@ -244,7 +249,12 @@ def test_delete_model_refuses_builtin_arbitrary_paths_unknown_files_and_symlinks
     source.unlink()
     outside = hub / "outside"
     root.rename(outside)
-    root.symlink_to(outside, target_is_directory=True)
+    try:
+        root.symlink_to(outside, target_is_directory=True)
+    except OSError as exc:
+        if fcntl.WINDOWS and getattr(exc, "winerror", None) == 1314:
+            pytest.skip("Windows symlink creation requires Developer Mode or permission")
+        raise
     with pytest.raises(ValueError, match="symbolic link"):
         manager.delete(asdict(cfg), REPO)
     assert outside.is_dir()
@@ -266,6 +276,11 @@ def test_delete_model_refuses_download_leases_and_open_weights(setup, monkeypatc
         with pytest.raises(ValueError, match="Another downloader"):
             manager.delete(asdict(cfg), REPO)
     monkeypatch.setattr(assets.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=0, stdout="123"))
+
+    def open_files(paths):
+        raise RuntimeError("This model is open in another process. Close it and retry.")
+
+    monkeypatch.setattr(assets.fcntl, "assert_files_closed", open_files)
     with pytest.raises(ValueError, match="open in another process"):
         manager.delete(asdict(cfg), REPO)
     assert path.is_dir()
@@ -320,7 +335,8 @@ def test_network_retry_preserves_partial_download_instead_of_forcing_full_downlo
     (assets.snapshot_path(hub, REPO) / "tokenizer.json").unlink()
     calls = []
     monkeypatch.setattr(
-        assets.subprocess, "Popen", lambda args, **k: calls.append(args) or SimpleNamespace(wait=lambda: None)
+        assets.fcntl, "spawn_with_lease",
+        lambda args, lease, **kwargs: calls.append(args) or SimpleNamespace(wait=lambda: None)
     )
     assert manager.start(asdict(cfg), REPO)["started"]
     assert "--repair" not in calls[0]
@@ -360,7 +376,8 @@ def test_corrupt_revision_can_be_repaired_by_retry(setup, monkeypatch):
     (path.parent.parent / "refs/main").write_text("..")
     calls = []
     monkeypatch.setattr(
-        assets.subprocess, "Popen", lambda args, **k: calls.append(args) or SimpleNamespace(wait=lambda: None)
+        assets.fcntl, "spawn_with_lease",
+        lambda args, lease, **kwargs: calls.append(args) or SimpleNamespace(wait=lambda: None)
     )
     assert manager.start(asdict(cfg), REPO)["started"]
     assert "--repair" in calls[0]

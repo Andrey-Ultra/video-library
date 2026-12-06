@@ -39,7 +39,7 @@ def main(argv=None):
             sub.add_argument("folder", nargs="?" if command in {"index", "serve"} else None, default="videos")
         if command != "serve":
             sub.add_argument("--config", type=Path)
-            sub.add_argument("--profile", choices=["mac", "fast", "quality", "cuda"])
+            sub.add_argument("--profile", choices=["mac", "fast", "quality", "cuda", "cpu", "auto"])
         else:
             sub.set_defaults(config=None, profile=None)
             sub.add_argument("--active", action="store_true", help="Follow the folder selected in the UI")
@@ -47,6 +47,8 @@ def main(argv=None):
         if command == "ui":
             sub.add_argument("--state-dir", type=Path)
             sub.add_argument("--rebuild", action="store_true", help="Rebuild the native macOS app")
+            sub.add_argument("--interface", choices=["auto", "native", "qt"], default="auto",
+                             help="Swift on macOS, Qt on Windows/Linux; qt can be previewed explicitly")
         if command == "index":
             sub.add_argument("--force", action="store_true", help="Recompute all configured stages")
             sub.add_argument("--max-videos", type=int, help="Process only the first N discovered files")
@@ -77,7 +79,7 @@ def main(argv=None):
         if args.command == "ui":
             from .desktop import launch
 
-            return launch(args.state_dir, args.rebuild)
+            return launch(args.state_dir, args.rebuild, args.interface)
         config = load_config(args.config, args.profile)
         if args.command == "doctor":
             missing = backends.missing_dependencies(config)
@@ -171,3 +173,7 @@ def chat(folder):
                 print_answer(result)
         except Exception as exc:
             logging.error("%s", exc)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

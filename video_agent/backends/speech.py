@@ -68,8 +68,11 @@ class WhisperTranscriber:
         from faster_whisper import WhisperModel
 
         if self.model is None:
-            self.model = WhisperModel(
-                self.config.model, device=self.config.device, compute_type=self.config.compute_type
+            self.model = load_local_model(
+                lambda repo: WhisperModel(
+                    repo, device=self.config.device, compute_type=self.config.compute_type
+                ),
+                self.config.model,
             )
         if not self.model.model.is_multilingual and self.config.language not in {"auto", "en"}:
             raise ValueError("This Whisper model is English-only; choose a multilingual model")

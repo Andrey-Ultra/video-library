@@ -171,7 +171,9 @@ class EasyOCR:
         import easyocr
 
         if self.reader is None:
-            self.reader = easyocr.Reader(["en"], gpu=True)
+            from .torch_runtime import resolve_device
+
+            self.reader = easyocr.Reader(["en"], gpu=resolve_device(self.config.device) == "cuda")
         return [
             {
                 "text": text,

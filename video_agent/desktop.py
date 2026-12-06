@@ -8,11 +8,21 @@ import sys
 from pathlib import Path
 
 
-def launch(state_dir=None, rebuild=False):
+def launch(state_dir=None, rebuild=False, interface="auto"):
+    if interface not in {"auto", "native", "qt"}:
+        raise ValueError(f"Unknown desktop interface: {interface}")
+    if interface == "qt" or (interface == "auto" and platform.system() != "Darwin"):
+        try:
+            from .qt_desktop import run
+        except ModuleNotFoundError as exc:
+            if exc.name and exc.name.startswith("PySide6"):
+                raise RuntimeError(
+                    "The Qt desktop needs PySide6. Install it with: pip install -e '.[desktop,cpu]'"
+                ) from exc
+            raise
+        return run(state_dir)
     if platform.system() != "Darwin":
-        raise RuntimeError(
-            "The native app currently supports macOS 14+. The indexer and MCP also run on other platforms."
-        )
+        raise RuntimeError("The Swift interface requires macOS. Use --interface qt on Windows/Linux.")
     root = Path(__file__).resolve().parent.parent
     build = [sys.executable, str(root / "scripts" / "build_desktop.py")]
     if rebuild:

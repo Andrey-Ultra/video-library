@@ -126,3 +126,59 @@ def test_atomic_refresh_rolls_back_when_file_cannot_be_read(folder, monkeypatch)
             synchronize(store)
         assert store.video(1)["path"] == str(folder / "a.mp4")
         assert store.count_items(1) == 1
+
+
+def test_wide_filesystem_ids_survive_sqlite_and_rename_without_losing_evidence(folder, monkeypatch):
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    original = Path.stat
+
+    def wide_stat(path, *args, **kwargs):
+        stat = original(path, *args, **kwargs)
+        if path.suffix == ".mp4":
+            return SimpleNamespace(
+                st_dev=(1 << 90) + stat.st_dev,
+                st_ino=(1 << 110) + stat.st_ino,
+                st_size=stat.st_size,
+                st_mtime_ns=stat.st_mtime_ns,
+                st_mode=stat.st_mode,
+            )
+        return stat
+
+    monkeypatch.setattr(Path, "stat", wide_stat)
+    with Store(folder) as store:
+        synchronize(store)
+        video = seed(store)
+        identity = store.db.execute("SELECT device,inode FROM file_locations").fetchone()
+        assert all(isinstance(value, str) and value.startswith("wide:") for value in identity)
+        (folder / "a.mp4").rename(folder / "renamed.mp4")
+        assert synchronize(store)["renamed"] == 1
+        assert store.video(video)["path"].endswith("renamed.mp4")
+        assert store.count_items(video) == 1
+
+
+def test_unknown_filesystem_ids_do_not_merge_sampled_hash_collisions(folder, monkeypatch):
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    content = bytearray(8 * 1024 * 1024)
+    (folder / "a.mp4").write_bytes(content)
+    content[2 * 1024 * 1024] = 1
+    (folder / "b.mp4").write_bytes(content)
+    original = Path.stat
+
+    def unknown_stat(path, *args, **kwargs):
+        stat = original(path, *args, **kwargs)
+        if path.suffix == ".mp4":
+            return SimpleNamespace(
+                st_dev=0, st_ino=0, st_size=stat.st_size,
+                st_mtime_ns=stat.st_mtime_ns, st_mode=stat.st_mode,
+            )
+        return stat
+
+    monkeypatch.setattr(Path, "stat", unknown_stat)
+    with Store(folder) as store:
+        result = synchronize(store)
+        assert result["unique_videos"] == 2 and result["duplicates"] == 0
+        assert synchronize(store)["unique_videos"] == 2

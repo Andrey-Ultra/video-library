@@ -1,4 +1,3 @@
-import fcntl
 import sqlite3
 import subprocess
 import sys
@@ -6,6 +5,7 @@ import sys
 import pytest
 
 from video_agent import media
+from video_agent import platform_support as fcntl
 from video_agent.index_storage import DB_NAME, INDEX_DIRECTORY, index_path, migrate_legacy_index
 from video_agent.pipeline import item
 from video_agent.store import Store

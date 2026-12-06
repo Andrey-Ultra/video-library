@@ -35,7 +35,7 @@ def snapshot(state, tracker=None, library_id=None, include_queue=True, task=None
         "progress": {"fraction": 0, "eta_s": None},
         "mcp_config": state.mcp_config(),
         "mcp_command": state.mcp_command(),
-        "defaults": {profile: asdict(load_config(profile=profile)) for profile in ("mac", "quality", "cuda")},
+        "defaults": {profile: asdict(load_config(profile=profile)) for profile in ("mac", "quality", "cuda", "cpu")},
     }
     if include_queue:
         jobs = state.queue_jobs()

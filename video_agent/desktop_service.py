@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import socket
 import threading
 import time
@@ -12,6 +11,7 @@ import time
 import uvicorn
 
 from .app import create_app
+from .platform_support import ParentProcess
 
 
 def main():
@@ -25,9 +25,11 @@ def main():
     port = listener.getsockname()[1]
     server = uvicorn.Server(uvicorn.Config(create_app(args.state_dir), log_level="warning"))
 
+    parent = ParentProcess(args.parent_pid)
+
     def watch_parent():
         while not server.should_exit:
-            if args.parent_pid and os.getppid() != args.parent_pid:
+            if not parent.alive():
                 server.should_exit = True
                 return
             time.sleep(1)
@@ -38,6 +40,7 @@ def main():
         server.run(sockets=[listener])
     finally:
         listener.close()
+        parent.close()
 
 
 if __name__ == "__main__":

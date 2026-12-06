@@ -9,6 +9,7 @@ import os
 import signal
 import time
 
+from . import platform_support
 from .app_state import AppState, parse_config
 from .pipeline import Indexer, writer_lock
 from .store import Store
@@ -57,9 +58,9 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--state", required=True)
     parser.add_argument("--job")  # Kept for compatibility with existing launchers.
-    parser.add_argument("--lock-fd", type=int, required=True)
+    platform_support.add_lease_arguments(parser)
     args = parser.parse_args()
-    os.set_inheritable(args.lock_fd, False)
+    args.lock_fd = platform_support.acquire_child_lease(args)
     state = AppState(args.state)
     signal.signal(signal.SIGTERM, lambda *_: state.pause_queue())
     memory = None

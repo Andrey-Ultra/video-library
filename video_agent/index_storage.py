@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import hashlib
 import logging
+import os
 import re
 import shutil
 import subprocess
 import tempfile
 import uuid
 from pathlib import Path
+
+from . import platform_support as fcntl
 
 DB_NAME = "library-v2.sqlite3"
 CONFIG_NAME = "config.json"
@@ -34,7 +36,9 @@ def index_access(folder, exclusive=False, blocking=True):
     # interfere with SQLite's POSIX locks in this process.
     root = Path(tempfile.gettempdir()) / "video-library-index-locks"
     root.mkdir(exist_ok=True, mode=0o700)
-    key = hashlib.sha256(str(Path(folder).expanduser().resolve()).encode()).hexdigest()
+    # Windows path spelling/casing must not create independent access leases.
+    identity = os.path.normcase(str(Path(folder).expanduser().resolve()))
+    key = hashlib.sha256(identity.encode()).hexdigest()
     with (root / f"{key}.lock").open("a+b") as lock:
         flag = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
         fcntl.flock(lock.fileno(), flag | (0 if blocking else fcntl.LOCK_NB))
@@ -101,6 +105,13 @@ def migrate_legacy_index(folder):
 
 
 def assert_index_closed(directory):
+    files = [
+        p for p in (Path(directory) / (DB_NAME + suffix) for suffix in ("", "-wal", "-shm", "-journal"))
+        if p.exists()
+    ]
+    if fcntl.WINDOWS or not (shutil.which("lsof") or Path("/usr/sbin/lsof").is_file()):
+        fcntl.assert_files_closed(files)
+        return
     lsof = shutil.which("lsof")
     if not lsof and Path("/usr/sbin/lsof").is_file():
         lsof = "/usr/sbin/lsof"

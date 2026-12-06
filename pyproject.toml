@@ -11,14 +11,20 @@ dependencies = ["av>=14,<17", "Pillow>=11,<13", "numpy>=2,<3", "httpx>=0.28,<1",
 
 [project.optional-dependencies]
 mac = ["mlx-vlm>=0.8.1,<1", "mlx-lm>=0.31,<1", "mlx-embeddings>=0.1,<1", "parakeet-mlx>=0.7,<1", "pyobjc-framework-Vision>=11", "pyobjc-framework-Quartz>=11"]
-cuda = ["transformers>=4.57,<6", "torch>=2.7", "sentence-transformers>=5,<6", "faster-whisper>=1.2,<2", "easyocr>=1.7,<2"]
+desktop = ["PySide6-Essentials>=6.8,<7", "PySide6-Addons>=6.8,<7"]
+cpu = ["transformers>=4.57,<6", "torch>=2.7", "accelerate>=1,<2", "sentence-transformers>=5,<6", "faster-whisper>=1.2,<2", "easyocr>=1.7,<2", "huggingface-hub>=0.34,<2", "safetensors>=0.5,<1"]
+cuda = ["transformers>=4.57,<6", "torch>=2.7", "accelerate>=1,<2", "sentence-transformers>=5,<6", "faster-whisper>=1.2,<2", "easyocr>=1.7,<2", "huggingface-hub>=0.34,<2", "safetensors>=0.5,<1"]
 dev = ["pytest>=8,<10", "ruff>=0.11,<1"]
 
 [project.scripts]
 video-library = "video_agent.cli:main"
+video-library-qt = "video_agent.qt_desktop:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["video_agent"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"docs/brand/vl.svg" = "video_agent/assets/vl.svg"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

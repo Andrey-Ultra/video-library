@@ -44,9 +44,8 @@ async def test_active_stdio_server_follows_persisted_folder_without_restart(tmp_
         store.register(second / "two.mp4", "two", {"duration_ms": 2000})
     registry = AppState(tmp_path / "state")
     first_library = registry.select(str(first))
-    params = StdioServerParameters(
-        command=sys.executable, args=["mcp_server.py", "--active", "--state-dir", str(registry.directory)]
-    )
+    launch = registry.mcp_config()["mcpServers"]["video-library"]
+    params = StdioServerParameters(**launch, cwd=str(tmp_path))
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()

@@ -78,10 +78,13 @@ def test_invalid_proxy_settings_rejected(resolution, fps):
 def test_proxy_config_roundtrip_and_legacy_fingerprints():
     cfg = Config()
     before = stage_signatures(cfg)
+    legacy_visual, legacy_ocr = asdict(cfg.visual), asdict(cfg.ocr)
+    legacy_visual.pop("device")
+    legacy_ocr.pop("device")
     assert before["visual"] == signature(
-        "visual-v1", cfg.visual, prompts.PROMPT_VERSION, backend_version("mlx-vlm")
+        "visual-v1", legacy_visual, prompts.PROMPT_VERSION, backend_version("mlx-vlm")
     )
-    assert before["ocr"] == signature("ocr-v1", cfg.ocr, backend_version("pyobjc-framework-Vision"))
+    assert before["ocr"] == signature("ocr-v1", legacy_ocr, backend_version("pyobjc-framework-Vision"))
     cfg.proxy = ProxyConfig("720p", 5)
     after = stage_signatures(parse_config(asdict(cfg)))
     assert {k for k in before if before[k] != after[k]} == {"visual", "ocr", "hierarchy"}
