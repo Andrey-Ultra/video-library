@@ -154,3 +154,20 @@ def test_reading_does_not_require_the_original_installed_package_versions(import
         cached = {s["name"]: s["signature"] for s in store.video(1)["stages"]}
     # Running indexing is an explicit action and still checks current implementations.
     assert signatures.stage_signatures(cfg) != cached
+
+
+def test_foreign_index_search_and_local_rebuild_preview_are_read_only(imported, tmp_path):
+    folder, cfg = imported
+    before = contents(folder)
+    state = AppState(tmp_path / "app")
+    lib = state.select(str(folder))
+    url = f"/api/libraries/{lib['id']}"
+    client = TestClient(create_app(state.directory), headers={"X-Video-Agent": "local"})
+    info = client.post("/api/models/status", json={"config": asdict(cfg)}).json()
+    assert {"visual", "speech", "ocr", "embedding"} <= info["unavailable"].keys()
+    assert all("mlx-community" not in m["id"] for m in info["models"])
+    results = client.post(url + "/search", json={"query": "Oreo"}).json()
+    assert results["hits"][0]["start_s"] == 0 and "word matches" in results["warning"]
+    preview = client.post(url + "/impact", json=info["recommended"]).json()
+    assert set(preview["rebuild"]) == {"visual", "speech", "ocr", "hierarchy", "embedding"}
+    assert contents(folder) == before and not state.queue_jobs()

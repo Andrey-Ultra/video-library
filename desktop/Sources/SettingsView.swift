@@ -47,6 +47,14 @@ struct SettingsView: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 20) {
           recommendationPanel
+          if let info = resources, !info.unsupportedIndexLayers.isEmpty && !recommendationApplied {
+            VStack(alignment: .leading, spacing: 5) {
+              Text("Saved results remain available. Choose Suggest for this Mac to replace unsupported models before indexing.")
+              ForEach(info.unsupportedIndexLayers, id: \.self) { key in
+                Text(key + " · " + config[key]["model"].string + " · " + (info.unavailable?[key] ?? ""))
+              }
+            }.font(.system(size: 12)).foregroundStyle(.orange)
+          }
           AnalysisProxyPanel(resolution: string("proxy", "resolution"), maxFPS: number("proxy", "max_fps"))
           analysisPanel("Visual understanding", subtitle: "Describe scenes, objects and actions.") {
             processingPicker("visual", options: [("mlx", "On this Mac"), ("none", "Off")])
@@ -484,6 +492,10 @@ struct SettingsView: View {
         }
         let checked: ModelResources = try await model.request("api/models/status", method: "POST", body: .object(["config": value]))
         resources = checked
+        if !checked.unsupportedIndexLayers.isEmpty {
+          throw NSError(domain: "VideoLibrary", code: 1, userInfo: [NSLocalizedDescriptionKey:
+            "Choose compatible models for " + checked.unsupportedIndexLayers.joined(separator: ", ") + " before indexing."])
+        }
         if checked.models.contains(where: { checked.required.contains($0.id) && $0.status != "ready" }) {
           if rawToSave != nil { config = value; rawEdited = false; raw = value.pretty }
           throw NSError(domain: "VideoLibrary", code: 1, userInfo: [NSLocalizedDescriptionKey: "Download or retry the selected models above before starting indexing."])

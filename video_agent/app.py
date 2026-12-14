@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import subprocess
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -75,6 +76,55 @@ def create_app(directory=None):
     @app.post("/api/models/status")
     def model_status(body: dict):
         return assets.resources(body.get("config", {}))
+
+    @app.post("/api/libraries/{library_id}/impact")
+    def impact(library_id: str, body: dict):
+        from .index_storage import index_path
+        from .signatures import stage_signatures
+        from .store import DEPENDENTS, STAGES
+
+        folder = state.library(library_id)["path"]
+        config = parse_config(body)
+        changed = set()
+        if index_path(folder).is_file():
+            with Store(folder, create=False) as store:
+                signatures = stage_signatures(config)
+                for name, signature in store.db.execute("SELECT DISTINCT name,signature FROM stages"):
+                    if name in STAGES and signature != signatures[name]:
+                        changed.update((name, *DEPENDENTS[name]))
+        return {"rebuild": sorted(changed)}
+
+    search_lock = threading.Lock()
+
+    @app.post("/api/libraries/{library_id}/search")
+    def search_folder(library_id: str, body: dict):
+        from .backends.common import ModelSetupError
+        from .library import indexed_config, search
+        from .model_catalog import unavailable_backends
+
+        folder = state.library(library_id)["path"]
+        query = body.get("query")
+        if not isinstance(query, str) or len(query) > 2000:
+            raise ValueError("Invalid search text")
+        with search_lock, state.model_access() as available, Store(folder, create=False) as store:
+            config = indexed_config(store)
+            reason = unavailable_backends(config, assets.hardware).get("embedding")
+            if not available:
+                reason = "Indexing is using model memory"
+            lexical = body.get("lexical_only", False)
+            if config.embedding.backend == "none":
+                reason = "Semantic search is disabled"
+            source = body.get("source", "all")
+            try:
+                result = search(
+                    store, config, query, top_k=40, source=source, lexical_only=bool(lexical or reason)
+                )
+            except (ModelSetupError, ImportError):
+                reason = "The saved search encoder could not be loaded"
+                result = search(store, config, query, top_k=40, source=source, lexical_only=True)
+            if reason and not lexical:
+                result["warning"] = f"{reason}. Showing word matches."
+            return result
 
     @app.post("/api/models/download")
     def download_model(body: dict):

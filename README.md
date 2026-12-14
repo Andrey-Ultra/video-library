@@ -93,7 +93,7 @@ Open **Connect your agent** for MCP setup. Models are downloaded separately.
 | Platform | Interface | Local processing |
 |---|---|---|
 | macOS | SwiftUI | MLX · Parakeet · Apple Vision |
-| Windows / Linux | Qt | CPU or NVIDIA CUDA presets |
+| Windows / Linux | HTML desktop · WebView2 / WebKitGTK | CPU or NVIDIA CUDA presets |
 
 For Windows/Linux, install `.[desktop,cpu]` or `.[desktop,cuda]`.
 Follow the [platform guide](docs/PLATFORMS.md) for setup and CUDA requirements.

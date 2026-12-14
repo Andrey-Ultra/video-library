@@ -47,8 +47,8 @@ def main(argv=None):
         if command == "ui":
             sub.add_argument("--state-dir", type=Path)
             sub.add_argument("--rebuild", action="store_true", help="Rebuild the native macOS app")
-            sub.add_argument("--interface", choices=["auto", "native", "qt"], default="auto",
-                             help="Swift on macOS, Qt on Windows/Linux; qt can be previewed explicitly")
+            sub.add_argument("--interface", choices=["auto", "native", "web"], default="auto",
+                             help="Swift on macOS, WebView on Windows/Linux; web can be previewed explicitly")
         if command == "index":
             sub.add_argument("--force", action="store_true", help="Recompute all configured stages")
             sub.add_argument("--max-videos", type=int, help="Process only the first N discovered files")

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Video library</title>
+    <link rel="stylesheet" href="style.css" />
+    <script defer src="app.js"></script>
+  </head>
+  <body>
+    <aside>
+      <div class="row brand">
+        <b class="logo">Vl</b>
+        <div><strong>Video library</strong><small>Local workspace</small></div>
+      </div>
+      <div class="row">
+        <small>Libraries</small
+        ><button data-do="add" aria-label="Add library">＋</button>
+      </div>
+      <nav></nav>
+      <button data-do="add">＋　Add folder</button>
+      <div class="spacer"></div>
+      <p class="muted" id="device"></p>
+      <button class="row panel" data-do="agent">
+        <span class="accent">⌘</span
+        ><span
+          >Connect your agent<br /><span class="muted"
+            >MCP · active library</span
+          ></span
+        >
+      </button>
+    </aside>
+    <main>
+      <header></header>
+      <div id="workspace"></div>
+    </main>
+    <footer class="row">
+      <span class="accent">▤</span>
+      <div id="task"></div>
+      <div class="grow">
+        <progress max="1"></progress>
+        <div class="muted" id="pending"></div>
+      </div>
+      <button data-do="queue">Queue</button>
+    </footer>
+    <dialog id="sheet"></dialog>
+    <dialog id="decision"></dialog>
+    <div role="alert" hidden></div>
+  </body>
+</html>

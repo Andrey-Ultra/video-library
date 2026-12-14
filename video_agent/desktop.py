@@ -1,4 +1,4 @@
-"""Launch the native desktop executable; never opens a browser or a WebView."""
+"""Select the desktop shell independently of the indexing engine."""
 
 from __future__ import annotations
 
@@ -9,20 +9,14 @@ from pathlib import Path
 
 
 def launch(state_dir=None, rebuild=False, interface="auto"):
-    if interface not in {"auto", "native", "qt"}:
+    if interface not in {"auto", "native", "web"}:
         raise ValueError(f"Unknown desktop interface: {interface}")
-    if interface == "qt" or (interface == "auto" and platform.system() != "Darwin"):
-        try:
-            from .qt_desktop import run
-        except ModuleNotFoundError as exc:
-            if exc.name and exc.name.startswith("PySide6"):
-                raise RuntimeError(
-                    "The Qt desktop needs PySide6. Install it with: pip install -e '.[desktop,cpu]'"
-                ) from exc
-            raise
+    if interface == "web" or (interface == "auto" and platform.system() != "Darwin"):
+        from .web_desktop import run
+
         return run(state_dir)
     if platform.system() != "Darwin":
-        raise RuntimeError("The Swift interface requires macOS. Use --interface qt on Windows/Linux.")
+        raise RuntimeError("The Swift interface requires macOS. Use --interface web on Windows/Linux.")
     root = Path(__file__).resolve().parent.parent
     build = [sys.executable, str(root / "scripts" / "build_desktop.py")]
     if rebuild:

@@ -325,7 +325,7 @@ import SwiftUI
   func ensureIndexModels(_ library: Library) async throws -> Bool {
     let assets: ModelResources = try await request("api/models/status", method: "POST",
       body: .object(["config": library.config]))
-    if assets.models.contains(where: { assets.required.contains($0.id) && $0.status != "ready" }) {
+    if !assets.unsupportedIndexLayers.isEmpty || assets.models.contains(where: { assets.required.contains($0.id) && $0.status != "ready" }) {
       editIndexSettings(library)
       return false
     }

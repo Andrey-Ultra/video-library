@@ -313,6 +313,10 @@ struct ModelResources: Decodable {
   let recommended: JSONValue
   let models: [LocalModelAsset]
   let required: [String]
+  let unavailable: [String: String]?
+  var unsupportedIndexLayers: [String] {
+    (unavailable ?? [:]).keys.filter { $0 != "answer" }.sorted()
+  }
   func customModelSections(in config: JSONValue) -> Set<String> {
     Set(Self.localBackends.compactMap { section, localBackend in
       let backend = config[section]["backend"].string
@@ -323,7 +327,9 @@ struct ModelResources: Decodable {
   }
   func suggestedConfig(preserving current: JSONValue) -> JSONValue {
     var result = recommended
-    for section in ["runtime", "proxy", "answer"] { result[section] = current[section] }
+    for section in ["runtime", "proxy", "answer"] where unavailable?[section] == nil {
+      result[section] = current[section]
+    }
     return result
   }
 }

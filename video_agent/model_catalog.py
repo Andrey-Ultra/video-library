@@ -185,3 +185,18 @@ def required_models(config):
         if settings.backend in backends and settings.model in IDS:
             result.append(settings.model)
     return result
+
+
+def unavailable_backends(config, hardware):
+    """Report processing constraints without changing a saved configuration."""
+    issues = {}
+    for section, choices in backend_choices(hardware).items():
+        settings = getattr(config, section)
+        if settings.backend not in choices:
+            issues[section] = f"{settings.backend} is unavailable on this platform"
+        elif (
+            settings.backend in {"transformers", "transformers-text", "easyocr", "faster-whisper", "sentence-transformers"}
+            and settings.device == "cuda" and not hardware.get("cuda_available")
+        ):
+            issues[section] = "NVIDIA CUDA is unavailable on this computer"
+    return issues

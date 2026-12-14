@@ -32,7 +32,7 @@ Downloader tests use small synthetic files and do not download model weights.
 | Background downloads and model removal | `model_assets.py` |
 | HTTP routes / interface state snapshots | `app.py` / `view_state.py` |
 | MCP | `server.py` |
-| Qt windows, local API client and clip inspection | `video_agent/qt_desktop.py`, `qt_settings.py`, `qt_client.py`, `qt_details.py` |
+| HTML desktop host, library, clip and settings views | `video_agent/web_desktop.py`, `video_agent/web/` |
 | OS locks, detached workers and parent monitoring | `video_agent/platform_support.py` |
 | Native Mac windows and application state | `desktop/Sources/Service.swift`, `DetailView.swift` |
 | Settings, proxies and MCP connection | `SettingsView.swift`, `AnalysisProxyPanel.swift`, `MCPView.swift` |
@@ -101,20 +101,17 @@ failures still propagate, and persistent invalid output stays failed.
 
 ## Windows/Linux desktop
 
-`desktop.launch` chooses Qt outside macOS; the Swift build path remains the Mac
-default. Qt uses the same HTTP routes and detached queue workers. Read callbacks
-carry request revisions, and cancelled/stale replies must not replace the current
-folder, tab, track or selection. The per-user Qt state directory is independent
-of the native development registry; tests always pass a temporary one. All Qt
-test modules share one session-scoped QApplication, so deferred widget deletion
-cannot outlive a per-module application instance.
+SwiftUI and the HTML desktop share the same service, storage, model catalog and
+workers on one branch. The desktop extra supplies pywebview. HTML, CSS and JS
+are package data in `video_agent/web` and need no build step or external CDN.
+The host binds a loopback port and adds the static UI, native picker and range
+playback routes. Keep all library-specific requests pinned to IDs. Ignore stale
+responses when a folder, tab or selection changes. Treat observations as plain text.
 
-Install `.[dev,desktop]` to include offscreen Qt checks. Model adapter tests use
-fake runtimes and require `huggingface-hub`, without downloading weights. The
-Windows/Linux CI matrix exercises API/queue/storage, native OS lock subprocesses,
-portable model selection and actual Qt-to-service startup. It does not validate
-CUDA inference. `platform_support` owns Windows LockFileEx leases and ready-file
-worker handoff; avoid adding direct `fcntl`, `pass_fds` or Unix parent assumptions
+Use `python main.py ui --interface web --state-dir PATH` for an isolated preview.
+The CI matrix exercises API, model selection, range playback and host lifecycle
+with a test window. Actual WebView renderers and GPU inference need platform testing.
+`platform_support` owns Windows locks and worker handoff; avoid adding direct `fcntl`, `pass_fds` or Unix parent assumptions
 outside that module. Keep legacy Mac layer fingerprints unchanged.
 
 

@@ -16,7 +16,7 @@ import subprocess
 import sys
 import tempfile
 import threading
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 from . import platform_support as fcntl
@@ -31,6 +31,7 @@ from .model_catalog import (
     recommended_preset,
     required_models,
     system_hardware,
+    unavailable_backends,
 )
 from .model_catalog import (
     CATALOG as CATALOG,
@@ -132,14 +133,22 @@ class ModelAssets:
 
     def resources(self, raw):
         config = parse_config(raw)
+        from .backends import missing_dependencies
+
+        models = [self.status(config, entry) for entry in catalog_for_platform(self.hardware)]
         return {
+            "unavailable": unavailable_backends(config, self.hardware),
+            "missing_dependencies": missing_dependencies(config),
+            "missing_index_dependencies": missing_dependencies(
+                replace(config, answer=replace(config.answer, backend="none"))
+            ),
             "hardware": self.hardware,
             "platform": self.hardware.get("platform", "Darwin"),
             "recommended": recommended_config(self.hardware),
             "recommended_preset": recommended_preset(self.hardware),
             "presets": {name: asdict(load_config(profile=name)) for name in ("cpu", "cuda")},
             "backend_choices": backend_choices(self.hardware),
-            "models": [self.status(config, entry) for entry in catalog_for_platform(self.hardware)],
+            "models": models,
             "required": required_models(config),
         }
 
